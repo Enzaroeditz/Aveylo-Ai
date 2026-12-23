@@ -1,0 +1,10 @@
+{
+  "name": "MYRA — AI Voice Assistant",
+  "description": "Real-time AI voice companion powered by Gemini Live with animated orb visualization, Hinglish and English personality modes, voice commands, Prime Contacts, incoming call handling, and floating orb overlay.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

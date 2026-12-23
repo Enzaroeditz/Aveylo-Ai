@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Aveylo</string>
+    <string name="accessibility_service_label">Aveylo Device Control</string>
+    <string name="accessibility_service_description">Opt-in screen assistant allowing Aveylo to perform user-requested navigation (Home, Back, Recents, Notifications, Quick Settings, Screenshot, Lock Screen), on-demand screen reading, tapping labeled buttons, typing into fields, and scrolling. Password fields are always skipped and masked, and sensitive actions (Send, Pay, Buy, Delete) require your confirmation.</string>
+</resources>

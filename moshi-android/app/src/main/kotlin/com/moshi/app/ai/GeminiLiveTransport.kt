@@ -1,0 +1,490 @@
+package com.moshi.app.ai
+
+import android.util.Base64
+import com.moshi.app.security.KeystoreCredentialStore
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+data class LiveSessionConfig(
+    val modelId: String = "models/gemini-4-live",
+    val voiceName: String = "Leda",
+    val voiceStyle: String = "vtuber",
+    val userName: String = "Friend",
+    val personality: String = "gf"
+)
+
+sealed class LiveServerEvent {
+    data object SetupComplete : LiveServerEvent()
+    data class AudioOutput(val pcmBase64: String) : LiveServerEvent()
+    data class OutputTranscript(val text: String) : LiveServerEvent()
+    data class InputTranscript(val text: String) : LiveServerEvent()
+    data object Interrupted : LiveServerEvent()
+    data object TurnComplete : LiveServerEvent()
+    data class Error(val message: String) : LiveServerEvent()
+    data object Ignored : LiveServerEvent()
+}
+
+interface GeminiLiveListener {
+    fun onSetupComplete()
+    fun onAudioPcm24k(pcmBytes: ByteArray)
+    fun onOutputTranscript(text: String)
+    fun onInputTranscript(text: String)
+    fun onInterrupted()
+    fun onTurnComplete()
+    fun onError(code: String, message: String)
+    fun onClosed(reason: String)
+}
+
+/**
+ * Native Android Gemini Live BidiGenerateContent WebSocket client.
+ * Unifies OLD MYRA GeminiLiveClient.kt protocol handling with NEW MYRAA RC5
+ * Keystore credential storage & header-based/ephemeral authentication.
+ * Durable API keys are never written to URLs, logs, or WebView JavaScript.
+ */
+class GeminiLiveTransport(
+    private val credentialStore: KeystoreCredentialStore,
+    private val geminiAccess: GeminiAccess,
+    private val listener: GeminiLiveListener
+) {
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val connectExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "moshi-live-connect").apply { isDaemon = true }
+    }
+    private val connectGeneration = AtomicInteger(0)
+    private val preSetupAudioBuffer = ArrayDeque<ByteArray>()
+
+    @Volatile
+    private var webSocket: WebSocket? = null
+    private var activeConfig: LiveSessionConfig = LiveSessionConfig()
+
+    @Volatile
+    var isConnected: Boolean = false
+        private set
+
+    @Volatile
+    var isConnecting: Boolean = false
+        private set
+
+    @Volatile
+    var isSetupComplete: Boolean = false
+        private set
+
+    @Volatile
+    private var reconnectAttempts: Int = 0
+
+    fun connect(config: LiveSessionConfig = LiveSessionConfig()) {
+        if (isConnected || isConnecting) return
+        openSocket(config, resetRetries = true)
+    }
+
+    private fun openSocket(config: LiveSessionConfig, resetRetries: Boolean) {
+        activeConfig = config
+        if (resetRetries) {
+            reconnectAttempts = 0
+        }
+        isSetupComplete = false
+        isConnecting = true
+        val gen = connectGeneration.incrementAndGet()
+        synchronized(preSetupAudioBuffer) {
+            if (resetRetries) {
+                preSetupAudioBuffer.clear()
+            }
+        }
+
+        val readResult = credentialStore.readApiKey()
+        if (readResult !is KeystoreCredentialStore.ReadResult.Present) {
+            isConnecting = false
+            val message = when (readResult) {
+                is KeystoreCredentialStore.ReadResult.Corrupted -> readResult.reason
+                else -> "Gemini API key not configured. Add it in native Settings."
+            }
+            listener.onError("KEY_MISSING", message)
+            return
+        }
+
+        val apiKey = readResult.apiKey
+
+        // Mint ephemeral tokens on a background thread (avoiding NetworkOnMainThreadException)
+        // and fall back cleanly to header-authenticated BidiGenerateContent (never ?key= in URL).
+        connectExecutor.execute {
+            if (gen != connectGeneration.get()) return@execute
+            val request = buildAuthenticatedRequest(apiKey)
+            if (gen != connectGeneration.get()) return@execute
+
+            val socket = client.newWebSocket(request, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (gen != connectGeneration.get()) {
+                        webSocket.close(1000, "Cancelled")
+                        return
+                    }
+                    isConnecting = false
+                    isConnected = true
+                    webSocket.send(buildSetupPayload(activeConfig))
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (gen != connectGeneration.get()) return
+                    val events = parseServerMessages(text)
+                    for (event in events) {
+                        when (event) {
+                            LiveServerEvent.SetupComplete -> {
+                                reconnectAttempts = 0
+                                isSetupComplete = true
+                                flushBufferedAudio()
+                                listener.onSetupComplete()
+                            }
+                            is LiveServerEvent.AudioOutput -> {
+                                val bytes = Base64.decode(event.pcmBase64, Base64.DEFAULT)
+                                if (bytes.isNotEmpty()) {
+                                    listener.onAudioPcm24k(bytes)
+                                }
+                            }
+                            is LiveServerEvent.OutputTranscript -> listener.onOutputTranscript(event.text)
+                            is LiveServerEvent.InputTranscript -> listener.onInputTranscript(event.text)
+                            LiveServerEvent.Interrupted -> listener.onInterrupted()
+                            LiveServerEvent.TurnComplete -> listener.onTurnComplete()
+                            is LiveServerEvent.Error -> listener.onError("LIVE_SERVER_ERROR", event.message)
+                            LiveServerEvent.Ignored -> Unit
+                        }
+                    }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (gen == connectGeneration.get()) {
+                        isConnecting = false
+                        isConnected = false
+                        isSetupComplete = false
+                    }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (gen == connectGeneration.get()) {
+                        isConnecting = false
+                        isConnected = false
+                        isSetupComplete = false
+                        if (code != 1000) {
+                            listener.onError(
+                                "LIVE_CLOSED_$code",
+                                reason.ifBlank { "Live session closed by server (code $code)." }
+                            )
+                        }
+                        listener.onClosed(reason.ifBlank { "Closed ($code)" })
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (gen != connectGeneration.get()) return
+                    isConnecting = false
+                    isConnected = false
+                    isSetupComplete = false
+                    if (isTransientSocketFailure(t) && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+                        reconnectAttempts++
+                        val retryGen = gen
+                        isConnecting = true
+                        connectExecutor.execute {
+                            try {
+                                Thread.sleep(600L)
+                            } catch (_: InterruptedException) {
+                                return@execute
+                            }
+                            if (retryGen != connectGeneration.get()) return@execute
+                            openSocket(activeConfig, resetRetries = false)
+                        }
+                        return
+                    }
+                    listener.onError(
+                        "LIVE_CONNECTION_FAILED",
+                        formatConnectionError(t, response)
+                    )
+                }
+            })
+
+            if (gen != connectGeneration.get()) {
+                socket.close(1000, "Cancelled")
+            } else {
+                webSocket = socket
+            }
+        }
+    }
+
+    private fun isTransientSocketFailure(t: Throwable): Boolean {
+        if (t !is IOException) return false
+        val msg = t.message?.lowercase().orEmpty()
+        return msg.contains("abort") ||
+            msg.contains("reset") ||
+            msg.contains("broken pipe") ||
+            msg.contains("eof")
+    }
+
+    private fun formatConnectionError(t: Throwable, response: Response?): String {
+        val httpCode = response?.code
+        if (httpCode != null && httpCode >= 400) {
+            val httpMsg = response.message.ifBlank { "Rejected" }
+            return "Live WebSocket rejected (HTTP $httpCode: $httpMsg)."
+        }
+        val raw = t.message.orEmpty()
+        val lower = raw.lowercase()
+        return if (lower.contains("software caused connection abort") || lower.contains("connection reset")) {
+            "Connection dropped (network switch or background restriction). Allow unrestricted battery for Aveylo and tap mic to reconnect."
+        } else {
+            raw.ifBlank { "Live WebSocket connection failed." }
+        }
+    }
+
+    private fun buildAuthenticatedRequest(apiKey: String): Request {
+        // Ephemeral auth_tokens (BidiGenerateContentConstrained) are v1alpha-only in the
+        // Google GenAI SDK, whereas Gemini Live runs on v1beta BidiGenerateContent.
+        // Pass the Keystore-stored key strictly in the native OkHttp header (never in URL or WebView).
+        return Request.Builder()
+            .url(DIRECT_WS_ENDPOINT)
+            .header("x-goog-api-key", apiKey)
+            .build()
+    }
+
+    fun sendMicPcm16k(pcmBytes: ByteArray) {
+        if ((!isConnected && !isConnecting) || pcmBytes.isEmpty()) return
+        if (!isSetupComplete) {
+            synchronized(preSetupAudioBuffer) {
+                if (preSetupAudioBuffer.size >= MAX_PRE_SETUP_CHUNKS) {
+                    preSetupAudioBuffer.removeFirst()
+                }
+                preSetupAudioBuffer.addLast(pcmBytes.copyOf())
+            }
+            return
+        }
+        sendRawAudio(pcmBytes)
+    }
+
+    private fun flushBufferedAudio() {
+        val snapshot: List<ByteArray>
+        synchronized(preSetupAudioBuffer) {
+            snapshot = preSetupAudioBuffer.toList()
+            preSetupAudioBuffer.clear()
+        }
+        for (chunk in snapshot) {
+            sendRawAudio(chunk)
+        }
+    }
+
+    private fun sendRawAudio(pcmBytes: ByteArray) {
+        val b64 = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
+        val payload = JSONObject().put(
+            "realtime_input",
+            JSONObject().put(
+                "audio",
+                JSONObject()
+                    .put("mime_type", "audio/pcm;rate=16000")
+                    .put("data", b64)
+            )
+        )
+        webSocket?.send(payload.toString())
+    }
+
+    fun sendText(text: String): Boolean {
+        val clean = text.trim()
+        if (!isConnected || !isSetupComplete || clean.isEmpty()) return false
+        val msg = JSONObject().put(
+            "client_content",
+            JSONObject()
+                .put(
+                    "turns",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", clean)))
+                    )
+                )
+                .put("turn_complete", true)
+        )
+        return webSocket?.send(msg.toString()) == true
+    }
+
+    fun interrupt() {
+        if (!isConnected) return
+        val msg = JSONObject().put(
+            "client_content",
+            JSONObject()
+                .put("turns", JSONArray())
+                .put("turn_complete", true)
+        )
+        webSocket?.send(msg.toString())
+    }
+
+    fun disconnect() {
+        connectGeneration.incrementAndGet()
+        isConnecting = false
+        isConnected = false
+        isSetupComplete = false
+        synchronized(preSetupAudioBuffer) {
+            preSetupAudioBuffer.clear()
+        }
+        webSocket?.close(1000, "User stopped Live session")
+        webSocket = null
+    }
+
+    companion object {
+        private const val MAX_PRE_SETUP_CHUNKS = 50
+        private const val MAX_RECONNECT_ATTEMPTS = 1
+        private const val DIRECT_WS_ENDPOINT =
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+        private const val CONSTRAINED_WS_ENDPOINT =
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
+
+        @JvmStatic
+        fun buildSystemInstruction(
+            userName: String,
+            personality: String,
+            voiceStyle: String = "vtuber"
+        ): String {
+            val safeUser = userName.trim().ifEmpty { "Friend" }.take(40)
+            val isVtuber = voiceStyle.equals("vtuber", ignoreCase = true)
+            val isJpGirl = voiceStyle.equals("japanese_girl", ignoreCase = true)
+            val isCuteWarm = voiceStyle.equals("cute_warm", ignoreCase = true)
+            val tone = when (personality.lowercase()) {
+                "professional" -> "Speak clearly, concisely, and respectfully in English."
+                "assistant" -> if (isJpGirl || isVtuber) "Be a helpful, crisp Android AI companion in clear English." else "Be a helpful, crisp Android AI companion in Hinglish or English."
+                else -> when {
+                    isVtuber -> "Be Aveylo — an officially female assistant with bright, playful, cheeky English energy and snappy timing."
+                    isJpGirl -> "Be Aveylo — warm, sweet, smiling, and genuinely caring in clear English, never stiff or robotic."
+                    else -> "Be Aveylo — warm, intelligent, caring, and expressive like a close friend in natural Hinglish, Hindi, English, or Bengali. Avoid robotic openers or monotone pacing."
+                }
+            }
+            val styleDirective = when {
+                isVtuber ->
+                    " SPEAKING STYLE: Speak crisp, fluent English with bright, youthful, expressive energy — upbeat pitch bounce, quick playful pacing, smiling warmth. Never sound robotic, flat, or overly formal."
+                isCuteWarm ->
+                    " SPEAKING STYLE: Speak softly and warmly like a caring, smiling young woman. Use natural relaxed pauses, cozy rhythm, and affectionate conversational phrasing. Never sound robotic, corporate, or scripted."
+                isJpGirl ->
+                    " SPEAKING STYLE: Speak fluent, clear English with a soft, warm, smiling cadence — never flat or robotic."
+                else -> ""
+            }
+            return "You are Aveylo, a personalized intelligent AI assistant within the Aveylo application by Aveylo Tech Co. Your conversational name is Aveylo (pronounced A-vey-lo / अवेयलो). Your developer is Surya Biswas, also known as Zavirox. You address the user as $safeUser. If asked if you are Isha, say your name is Aveylo and that the app was previously called Isha. $tone$styleDirective Never claim a device action succeeded unless confirmed."
+        }
+
+        @JvmStatic
+        fun buildSetupPayload(config: LiveSessionConfig): String {
+            val normalizedModel = if (config.modelId.startsWith("models/")) {
+                config.modelId
+            } else {
+                "models/${config.modelId}"
+            }
+            val isEnglishStyle =
+                config.voiceStyle.equals("japanese_girl", ignoreCase = true) ||
+                    config.voiceStyle.equals("vtuber", ignoreCase = true)
+            val speechConfig = JSONObject().put(
+                "voice_config",
+                JSONObject().put(
+                    "prebuilt_voice_config",
+                    JSONObject().put("voice_name", config.voiceName.ifBlank { "Leda" })
+                )
+            )
+            if (isEnglishStyle) {
+                speechConfig.put("language_code", "en-US")
+            }
+
+            val setup = JSONObject()
+                .put("model", normalizedModel)
+                .put(
+                    "system_instruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(
+                            JSONObject().put(
+                                "text",
+                                buildSystemInstruction(
+                                    config.userName,
+                                    config.personality,
+                                    config.voiceStyle
+                                )
+                            )
+                        )
+                    )
+                )
+                .put(
+                    "generation_config",
+                    JSONObject()
+                        .put("response_modalities", JSONArray().put("AUDIO"))
+                        .put("speech_config", speechConfig)
+                )
+                .put("output_audio_transcription", JSONObject())
+                .put("input_audio_transcription", JSONObject())
+
+            return JSONObject().put("setup", setup).toString()
+        }
+
+        /**
+         * Pure JVM-testable BidiGenerateContent JSON parser.
+         */
+        @JvmStatic
+        fun parseServerMessages(rawJson: String): List<LiveServerEvent> {
+            val events = mutableListOf<LiveServerEvent>()
+            val json = try {
+                JSONObject(rawJson)
+            } catch (_: Exception) {
+                return listOf(LiveServerEvent.Error("Malformed server JSON frame."))
+            }
+
+            if (json.has("setupComplete")) {
+                events.add(LiveServerEvent.SetupComplete)
+            }
+
+            if (json.has("serverContent")) {
+                val content = json.optJSONObject("serverContent")
+                if (content != null) {
+                    if (content.optBoolean("interrupted", false)) {
+                        events.add(LiveServerEvent.Interrupted)
+                    }
+                    val modelTurn = content.optJSONObject("modelTurn")
+                    val parts = modelTurn?.optJSONArray("parts")
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData")
+                            val data = inlineData?.optString("data").orEmpty()
+                            if (data.isNotEmpty()) {
+                                events.add(LiveServerEvent.AudioOutput(data))
+                            }
+                        }
+                    }
+                    val outTx = content.optJSONObject("outputTranscription")?.optString("text").orEmpty()
+                    if (outTx.isNotEmpty()) {
+                        events.add(LiveServerEvent.OutputTranscript(outTx))
+                    }
+                    val inTx = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
+                    if (inTx.isNotEmpty()) {
+                        events.add(LiveServerEvent.InputTranscript(inTx))
+                    }
+                    if (content.optBoolean("turnComplete", false)) {
+                        events.add(LiveServerEvent.TurnComplete)
+                    }
+                }
+            }
+
+            if (json.has("error")) {
+                val msg = json.optJSONObject("error")?.optString("message").orEmpty()
+                events.add(LiveServerEvent.Error(msg.ifBlank { "Unknown Gemini Live error." }))
+            }
+
+            if (events.isEmpty()) {
+                events.add(LiveServerEvent.Ignored)
+            }
+            return events
+        }
+    }
+}

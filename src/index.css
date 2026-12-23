@@ -1,0 +1,784 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: var(--font-heading, "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, sans-serif);
+  --font-hud: var(--font-hud, "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, sans-serif);
+  --font-sans: var(--font-body, "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, sans-serif);
+  --font-mono: var(--font-hud, "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, sans-serif);
+}
+
+/* =====================================================================
+   UNIFIED AVEYLO GLOBAL DESIGN SYSTEM (CORE THEME AS SINGLE SOURCE OF TRUTH)
+   ===================================================================== */
+:root {
+  color-scheme: dark;
+  --moshi-bg: #0c0e13;
+  --moshi-accent: #ff2424;
+  --moshi-accent-rgb: 255, 36, 36;
+  --moshi-secondary: #6e0d14;
+  --moshi-secondary-rgb: 110, 13, 20;
+  --moshi-energy: #ff5e3a;
+  --moshi-energy-rgb: 255, 94, 58;
+  --moshi-text: #f4f6fa;
+  --moshi-text-soft: #d5dce8;
+  --moshi-muted: #a6b0c4;
+  --moshi-subtle: #8994ab;
+  --moshi-divider: #e2e8f51f;
+  --moshi-surface-tint: #ffffff10;
+  --moshi-input-bg: #080a0fb8;
+  --moshi-accent-ink: #ffffff;
+  --moshi-glass-top: #232732eb;
+  --moshi-glass-mid: #10131be8;
+  --moshi-glass-bot: #1a0b0fe8;
+  --moshi-glass-rim: #e2e8f538;
+  --moshi-glass-specular: #ffffff3d;
+  --moshi-glass-shadow: 0 20px 48px #0000008c;
+  --moshi-chrome-top: #222630e6;
+  --moshi-chrome-bot: #0b0d12f2;
+  --moshi-segmented-bg: linear-gradient(180deg, #06070ad4 0%, #20242eb8 100%);
+  --moshi-grid-line: #d7e0f20a;
+  --moshi-blur: 14px;
+
+  /* Ultron / Beast Mode tokens */
+  --ultron-bg: #020305;
+  --ultron-cyan: #00e5ff;
+  --ultron-blue: #008cff;
+  --ultron-steel: #090d12;
+  --ultron-text: #eef6ff;
+  --ultron-red: #ff2038;
+
+  /* Unified Aveylo Typography Slots (single-weight bundled font + crisp geometric/Indic fallbacks) */
+  --font-primary: "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-heading: "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-body: "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-chat: "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-button: "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-brand: "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-signature: "UT Breado Script Demo", cursive, "UT Breado Sans Demo", system-ui, sans-serif;
+  --font-hud: "UT Breado Sans Demo", "Rajdhani", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-scale: 1;
+  --font-weight-base: 400;
+  --font-tracking-base: 0.01em;
+  --font-leading-base: 1.48;
+  --font-align-base: left;
+}
+
+[data-moshi-theme="sakura"] {
+  color-scheme: light;
+  --moshi-bg: #eba8bf;
+  --moshi-text: #320b1d;
+  --moshi-text-soft: #4e1732;
+  --moshi-muted: #6e2d4c;
+  --moshi-subtle: #823f5f;
+  --moshi-divider: #7a22482e;
+  --moshi-surface-tint: #ffffff70;
+  --moshi-input-bg: #ffffffa8;
+  --moshi-accent-ink: #ffffff;
+  --moshi-glass-top: #fff5f9d9;
+  --moshi-glass-mid: #ffe6f0cc;
+  --moshi-glass-bot: #ffd6e6d1;
+  --moshi-glass-rim: #ffffffd9;
+  --moshi-glass-specular: #ffffffeb;
+  --moshi-glass-shadow: 0 20px 48px #8a244e33;
+  --moshi-chrome-top: #fff4f8de;
+  --moshi-chrome-bot: #ffdeebd9;
+  --moshi-segmented-bg: linear-gradient(180deg, #ffd2e299 0%, #ffffffb3 100%);
+  --moshi-grid-line: #ffffff29;
+  --moshi-blur: 14px;
+}
+
+[data-moshi-theme="botanical"] {
+  color-scheme: light;
+  --moshi-bg: #bfe4d3;
+  --moshi-text: #07261b;
+  --moshi-text-soft: #133f30;
+  --moshi-muted: #225946;
+  --moshi-subtle: #35705b;
+  --moshi-divider: #0e523a2e;
+  --moshi-surface-tint: #ffffff70;
+  --moshi-input-bg: #ffffffa8;
+  --moshi-accent-ink: #ffffff;
+  --moshi-glass-top: #f2fcf7db;
+  --moshi-glass-mid: #def5ead0;
+  --moshi-glass-bot: #c8eddcd4;
+  --moshi-glass-rim: #ffffffd9;
+  --moshi-glass-specular: #ffffffeb;
+  --moshi-glass-shadow: 0 20px 48px #0a4a342a;
+  --moshi-chrome-top: #eefcf5de;
+  --moshi-chrome-bot: #cef2e0d9;
+  --moshi-segmented-bg: linear-gradient(180deg, #bae8d299 0%, #ffffffb3 100%);
+  --moshi-grid-line: #ffffff29;
+  --moshi-blur: 14px;
+}
+
+[data-moshi-theme="diner"] {
+  color-scheme: light;
+  --moshi-bg: #f9d976;
+  --moshi-text: #2e1803;
+  --moshi-text-soft: #4e2a08;
+  --moshi-muted: #6c3f11;
+  --moshi-subtle: #824f1a;
+  --moshi-divider: #7a420c2e;
+  --moshi-surface-tint: #ffffff78;
+  --moshi-input-bg: #fffcf0b8;
+  --moshi-accent-ink: #ffffff;
+  --moshi-glass-top: #fffae8e0;
+  --moshi-glass-mid: #fff2c4d4;
+  --moshi-glass-bot: #ffe094d6;
+  --moshi-glass-rim: #ffffffdf;
+  --moshi-glass-specular: #fffffff2;
+  --moshi-glass-shadow: 0 20px 48px #9a4e082e;
+  --moshi-chrome-top: #fffae8e0;
+  --moshi-chrome-bot: #ffe8a8d9;
+  --moshi-segmented-bg: linear-gradient(180deg, #fcd87e99 0%, #ffffffb8 100%);
+  --moshi-grid-line: #ffffff30;
+  --moshi-blur: 14px;
+}
+
+[data-moshi-theme="ultron"] {
+  color-scheme: dark;
+  --moshi-bg: #0c0e13;
+  --moshi-text: #f4f6fa;
+  --moshi-text-soft: #d5dce8;
+  --moshi-muted: #a6b0c4;
+  --moshi-subtle: #8994ab;
+  --moshi-divider: #d6e0f221;
+  --moshi-surface-tint: #dce6f812;
+  --moshi-input-bg: #080a0fb8;
+  --moshi-accent-ink: #ffffff;
+  --moshi-glass-top: #232732eb;
+  --moshi-glass-mid: #10131be8;
+  --moshi-glass-bot: #1a0b0fe8;
+  --moshi-glass-rim: #e2e8f53d;
+  --moshi-glass-specular: #ffffff40;
+  --moshi-glass-shadow: 0 22px 52px #00000099;
+  --moshi-chrome-top: #222630e6;
+  --moshi-chrome-bot: #0b0d12f2;
+  --moshi-segmented-bg: linear-gradient(180deg, #06070ad4 0%, #242834b8 100%);
+  --moshi-grid-line: #d7e0f20a;
+  --moshi-blur: 14px;
+}
+
+[data-moshi-theme="crimson"] {
+  color-scheme: dark;
+  --moshi-bg: #050507;
+  --moshi-text: #f5f6fa;
+  --moshi-text-soft: #d8dce6;
+  --moshi-muted: #a8b0c2;
+  --moshi-subtle: #8b94a8;
+  --moshi-divider: #ff454524;
+  --moshi-surface-tint: #ffffff0f;
+  --moshi-input-bg: #070406c4;
+  --moshi-accent-ink: #ffffff;
+  --moshi-glass-top: #201216eb;
+  --moshi-glass-mid: #0c0709ec;
+  --moshi-glass-bot: #1c0509ec;
+  --moshi-glass-rim: #ff8a8a38;
+  --moshi-glass-specular: #ffffff38;
+  --moshi-glass-shadow: 0 22px 52px #000000ad;
+  --moshi-chrome-top: #1d1014ea;
+  --moshi-chrome-bot: #080406f4;
+  --moshi-segmented-bg: linear-gradient(180deg, #060203d9 0%, #2b0f15b8 100%);
+  --moshi-grid-line: #ff30300d;
+  --moshi-blur: 14px;
+}
+
+[data-moshi-theme="solar"] {
+  color-scheme: dark;
+  --moshi-bg: #090503;
+  --moshi-text: #fcf6f0;
+  --moshi-text-soft: #e6d7c8;
+  --moshi-muted: #bca796;
+  --moshi-subtle: #9c8675;
+  --moshi-divider: #ffb02026;
+  --moshi-surface-tint: #ffdfb012;
+  --moshi-input-bg: #0b0603c4;
+  --moshi-accent-ink: #ffffff;
+  --moshi-glass-top: #26160deb;
+  --moshi-glass-mid: #120905ed;
+  --moshi-glass-bot: #210c05ed;
+  --moshi-glass-rim: #ffad663d;
+  --moshi-glass-specular: #fff2e03b;
+  --moshi-glass-shadow: 0 22px 52px #000000a8;
+  --moshi-chrome-top: #23130bea;
+  --moshi-chrome-bot: #0b0502f4;
+  --moshi-segmented-bg: linear-gradient(180deg, #090401d9 0%, #2f170cb8 100%);
+  --moshi-grid-line: #ff6a350f;
+  --moshi-blur: 14px;
+}
+
+[data-moshi-theme="blood"] {
+  color-scheme: dark;
+  --moshi-bg: #060203;
+  --moshi-text: #f7f1f2;
+  --moshi-text-soft: #e0cdd1;
+  --moshi-muted: #b59aa0;
+  --moshi-subtle: #967b81;
+  --moshi-divider: #d91e2a29;
+  --moshi-surface-tint: #ffd6d910;
+  --moshi-input-bg: #080203cc;
+  --moshi-accent-ink: #ffffff;
+  --moshi-glass-top: #220a0feb;
+  --moshi-glass-mid: #0e0406ee;
+  --moshi-glass-bot: #1f0509ee;
+  --moshi-glass-rim: #f0606b3d;
+  --moshi-glass-specular: #ffe6e836;
+  --moshi-glass-shadow: 0 22px 52px #000000b3;
+  --moshi-chrome-top: #20090dea;
+  --moshi-chrome-bot: #080204f5;
+  --moshi-segmented-bg: linear-gradient(180deg, #050102db 0%, #2e0a11b8 100%);
+  --moshi-grid-line: #d91e2a0f;
+  --moshi-blur: 14px;
+}
+
+[data-moshi-theme="ghost"] {
+  color-scheme: dark;
+  --moshi-bg: #08080a;
+  --moshi-text: #f5f5f7;
+  --moshi-text-soft: #d4d4dc;
+  --moshi-muted: #a6a6b2;
+  --moshi-subtle: #8a8a98;
+  --moshi-divider: #e5e5e524;
+  --moshi-surface-tint: #ffffff12;
+  --moshi-input-bg: #0c0c10c4;
+  --moshi-accent-ink: #0b0d12;
+  --moshi-glass-top: #25252beb;
+  --moshi-glass-mid: #111115ed;
+  --moshi-glass-bot: #18181ded;
+  --moshi-glass-rim: #e5e5e540;
+  --moshi-glass-specular: #ffffff47;
+  --moshi-glass-shadow: 0 22px 52px #000000a6;
+  --moshi-chrome-top: #222228eb;
+  --moshi-chrome-bot: #0b0b0ef4;
+  --moshi-segmented-bg: linear-gradient(180deg, #070709d9 0%, #292930b8 100%);
+  --moshi-grid-line: #ffffff0c;
+  --moshi-blur: 14px;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  background-color: var(--moshi-bg);
+  color: var(--moshi-text);
+  font-family: var(--font-body);
+  font-weight: var(--font-weight-base);
+  letter-spacing: var(--font-tracking-base);
+  line-height: var(--font-leading-base);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-synthesis-weight: none;
+  font-synthesis-style: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Guarantee every form control, button, dialog, and heading inherits Aveylo typography cleanly */
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading);
+}
+
+button,
+input,
+select,
+textarea,
+option {
+  font-family: var(--font-button);
+}
+
+input::placeholder,
+textarea::placeholder {
+  font-family: var(--font-body);
+}
+
+select option {
+  background-color: var(--moshi-bg);
+  color: var(--moshi-text);
+}
+
+/* Unified Aveylo Theme Grid & Ambient Backdrops (all 8 themes) */
+.moshi-grid-bg {
+  background-color: var(--moshi-bg);
+  background-image:
+    radial-gradient(
+      ellipse 80% 56% at 50% 28%,
+      rgba(var(--moshi-accent-rgb), 0.16) 0%,
+      rgba(var(--moshi-secondary-rgb), 0.12) 48%,
+      transparent 78%
+    ),
+    linear-gradient(to right, var(--moshi-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--moshi-grid-line) 1px, transparent 1px);
+  background-size: 100% 100%, 48px 48px, 48px 48px;
+  transition: background-color 0.36s;
+}
+
+[data-moshi-theme="sakura"] .moshi-grid-bg {
+  background-image:
+    radial-gradient(68% 58% at 50% 34%, #fff0f6c7, #ffc2d85c 46%, #0000 76%),
+    radial-gradient(circle at 12% 14%, #ffd6e5d9, #0000 45%),
+    radial-gradient(circle at 90% 88%, #ce568694, #0000 50%),
+    linear-gradient(142deg, #f3bfd1, #e188a9 52%, #c9628b);
+  background-size: 100% 100%;
+}
+
+[data-moshi-theme="botanical"] .moshi-grid-bg {
+  background-image:
+    radial-gradient(65% 56% at 46% 24%, #f6ffe8b8, #a7f3d057 48%, #0000 78%),
+    radial-gradient(circle at 86% 84%, #0f766e61, #0000 52%),
+    radial-gradient(circle at 10% 88%, #16653447, #0000 48%),
+    linear-gradient(145deg, #d7efe2, #98d3b6, #4d9e82);
+  background-size: 100% 100%;
+}
+
+[data-moshi-theme="diner"] .moshi-grid-bg {
+  background-image:
+    radial-gradient(68% 56% at 50% 24%, #fffce0d1, #fed7665c 46%, #0000 78%),
+    radial-gradient(circle at 14% 86%, #ea580c3d, #0000 50%),
+    radial-gradient(circle at 88% 12%, #fff8c4bd, #0000 44%),
+    linear-gradient(148deg, #ffefc0, #fbd057 52%, #e89b22);
+  background-size: 100% 100%;
+}
+
+[data-moshi-theme="ultron"] .moshi-grid-bg {
+  background-image:
+    radial-gradient(72% 48% at 50% 34%, #ff242438, #6e0d1429 42%, #0000 76%),
+    radial-gradient(90% 44% at 50% 0, #94a3b833, #0000 62%),
+    radial-gradient(circle at 14% 84%, #ff5e3a17, #0000 42%),
+    repeating-linear-gradient(-45deg, #ffffff04 0, #ffffff04 1px, #0000 1px, #0000 12px),
+    linear-gradient(#212632, #10131a 46%, #07080b);
+  background-size: 100% 100%;
+}
+
+[data-moshi-theme="crimson"] .moshi-grid-bg {
+  background-image:
+    radial-gradient(72% 48% at 50% 32%, #ff30303b, #a30d1826 44%, #0000 76%),
+    radial-gradient(90% 40% at 50% 0, #ff6a351c, #0000 60%),
+    repeating-linear-gradient(-45deg, #ffffff03 0, #ffffff03 1px, #0000 1px, #0000 12px),
+    linear-gradient(#1a0b0e, #0c0608 48%, #040406);
+  background-size: 100% 100%;
+}
+
+[data-moshi-theme="solar"] .moshi-grid-bg {
+  background-image:
+    radial-gradient(72% 48% at 50% 32%, #ff6a353b, #b8330d24 44%, #0000 76%),
+    radial-gradient(90% 42% at 50% 0, #ffb0201f, #0000 60%),
+    repeating-linear-gradient(-45deg, #ffffff03 0, #ffffff03 1px, #0000 1px, #0000 12px),
+    linear-gradient(#1d1008, #0f0804 48%, #070402);
+  background-size: 100% 100%;
+}
+
+[data-moshi-theme="blood"] .moshi-grid-bg {
+  background-image:
+    radial-gradient(72% 48% at 50% 32%, #d91e2a3f, #6e071029 44%, #0000 76%),
+    radial-gradient(88% 40% at 50% 0, #ff45451c, #0000 60%),
+    repeating-linear-gradient(-45deg, #ffffff03 0, #ffffff03 1px, #0000 1px, #0000 12px),
+    linear-gradient(#1a0609, #0b0305 48%, #050102);
+  background-size: 100% 100%;
+}
+
+[data-moshi-theme="ghost"] .moshi-grid-bg {
+  background-image:
+    radial-gradient(72% 48% at 50% 32%, #ffffff1a, #52525224 46%, #0000 76%),
+    radial-gradient(90% 42% at 50% 0, #d4d4dc22, #0000 60%),
+    repeating-linear-gradient(-45deg, #ffffff04 0, #ffffff04 1px, #0000 1px, #0000 12px),
+    linear-gradient(#202026, #101014 48%, #070709);
+  background-size: 100% 100%;
+}
+
+/* Unified Aveylo Smoked-Glass Surfaces (crisp text rendering, zero stacked blur smearing) */
+.moshi-glass {
+  background: linear-gradient(155deg, var(--moshi-glass-top) 0%, var(--moshi-glass-mid) 56%, var(--moshi-glass-bot) 100%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow: inset 0 1px 0 var(--moshi-glass-specular), inset 0 -1px rgba(var(--moshi-accent-rgb), 0.16), var(--moshi-glass-shadow);
+  transition: background 0.24s, border-color 0.24s, box-shadow 0.24s;
+}
+
+.moshi-glass-subtle {
+  background: linear-gradient(155deg, var(--moshi-surface-tint) 0%, var(--moshi-glass-mid) 100%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow: inset 0 1px 0 var(--moshi-glass-specular), 0 6px 18px #00000018;
+}
+
+.moshi-glass-accent {
+  background: linear-gradient(148deg, rgba(var(--moshi-accent-rgb), 0.22) 0%, rgba(var(--moshi-secondary-rgb), 0.18) 60%, var(--moshi-glass-bot) 100%);
+  border: 1px solid rgba(var(--moshi-accent-rgb), 0.56);
+  box-shadow: inset 0 1px 0 var(--moshi-glass-specular), inset 0 -1px rgba(var(--moshi-energy-rgb), 0.22), 0 10px 26px rgba(var(--moshi-accent-rgb), 0.16);
+}
+
+.moshi-glass-chrome {
+  background: linear-gradient(155deg, var(--moshi-chrome-top) 0%, var(--moshi-chrome-bot) 100%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow: inset 0 1px 0 var(--moshi-glass-specular), inset 0 -1px rgba(var(--moshi-accent-rgb), 0.16), var(--moshi-glass-shadow);
+}
+
+.moshi-glass-input {
+  background: var(--moshi-input-bg);
+  color: var(--moshi-text);
+  border: 1px solid var(--moshi-glass-rim);
+  transition: border-color 0.16s, box-shadow 0.16s;
+  box-shadow: inset 0 2px 6px #00000018;
+}
+
+.moshi-glass-input:focus {
+  outline: none;
+  border-color: rgba(var(--moshi-accent-rgb), 0.72);
+  box-shadow: 0 0 0 2px rgba(var(--moshi-accent-rgb), 0.18), inset 0 2px 6px #00000018;
+}
+
+.moshi-glass-chamber {
+  background:
+    radial-gradient(ellipse 85% 65% at 15% 0%, var(--moshi-glass-specular) 0%, transparent 62%),
+    radial-gradient(ellipse 75% 70% at 88% 100%, rgba(var(--moshi-accent-rgb), 0.14) 0%, transparent 65%),
+    linear-gradient(155deg, var(--moshi-glass-top) 0%, var(--moshi-glass-mid) 56%, var(--moshi-glass-bot) 100%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow: inset 0 1px 0 var(--moshi-glass-specular), inset 0 -1px rgba(var(--moshi-accent-rgb), 0.18), 0 14px 32px #00000024;
+  border-radius: 20px;
+  position: relative;
+  overflow: hidden;
+}
+
+.moshi-glass-segmented {
+  background: var(--moshi-segmented-bg);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow: inset 0 2px 8px #0000001a, inset 0 -1px 0 var(--moshi-glass-specular);
+}
+
+.moshi-glass-segment {
+  color: var(--moshi-muted);
+  border: 1px solid transparent;
+  transition: all 0.18s;
+}
+
+.moshi-glass-segment-active {
+  color: var(--moshi-accent-ink);
+  background: linear-gradient(145deg, rgba(var(--moshi-energy-rgb), 0.92), rgba(var(--moshi-accent-rgb), 0.96) 54%, rgba(var(--moshi-secondary-rgb), 0.92));
+  box-shadow: inset 0 1px #ffffff85, 0 8px 20px rgba(var(--moshi-accent-rgb), 0.34);
+  border: 1px solid #ffffff85;
+}
+
+.moshi-glass-control {
+  color: var(--moshi-text);
+  background: linear-gradient(155deg, var(--moshi-surface-tint) 0%, var(--moshi-glass-mid) 100%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow: inset 0 1px 0 var(--moshi-glass-specular), 0 6px 16px #00000014;
+  transition: all 0.18s;
+}
+
+.moshi-glass-control-active {
+  color: var(--moshi-accent-ink);
+  background: linear-gradient(145deg, rgba(var(--moshi-energy-rgb), 0.9), rgba(var(--moshi-accent-rgb), 0.95) 55%, rgba(var(--moshi-secondary-rgb), 0.92));
+  box-shadow: inset 0 1px #ffffff85, 0 10px 24px rgba(var(--moshi-accent-rgb), 0.3);
+  border: 1px solid #ffffff9e;
+  transition: all 0.18s;
+}
+
+.moshi-primary-cta {
+  color: var(--moshi-accent-ink);
+  background: linear-gradient(135deg, rgba(var(--moshi-energy-rgb), 0.96), rgba(var(--moshi-accent-rgb), 1));
+  box-shadow: inset 0 1px #ffffff7a, 0 10px 24px rgba(var(--moshi-accent-rgb), 0.34);
+  border: 1px solid #ffffff73;
+}
+
+.moshi-chamfer { border-radius: 22px; }
+.moshi-chamfer-sm { border-radius: 14px; }
+
+/* Unified scrollbar styling */
+.moshi-scroll::-webkit-scrollbar,
+.isha-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
+.moshi-scroll::-webkit-scrollbar-track,
+.isha-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.moshi-scroll::-webkit-scrollbar-thumb,
+.isha-scrollbar::-webkit-scrollbar-thumb { background: rgba(var(--moshi-accent-rgb), 0.32); border-radius: 999px; }
+
+.moshi-slider {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background: var(--moshi-divider);
+  border-radius: 999px;
+  outline: none;
+  height: 4px;
+}
+
+.moshi-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  background: var(--moshi-accent);
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 0 12px rgba(var(--moshi-accent-rgb), 0.65);
+  cursor: pointer;
+  border: 2px solid #fff;
+  border-radius: 999px;
+}
+
+.moshi-slider::-moz-range-thumb {
+  background: var(--moshi-accent);
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 0 12px rgba(var(--moshi-accent-rgb), 0.65);
+  cursor: pointer;
+  border: 2px solid #fff;
+  border-radius: 999px;
+}
+
+/* Original Moshi Animations */
+@keyframes moshi-spin-slow { 0% { transform: rotate(0); } to { transform: rotate(360deg); } }
+@keyframes moshi-spin-rev { 0% { transform: rotate(360deg); } to { transform: rotate(0); } }
+@keyframes moshi-petal-fall {
+  0% { opacity: 0; transform: translateY(-14vh) rotate(0) rotateX(0); }
+  10% { opacity: var(--p-opacity, 0.72); }
+  42% { transform: translate3d(calc(var(--p-sway, 56px) * 0.8), 40vh, 0) rotate(135deg) rotateX(60deg); }
+  74% { transform: translate3d(calc(var(--p-sway, 56px) * -0.4), 76vh, 0) rotate(250deg) rotateX(150deg); opacity: var(--p-opacity, 0.64); }
+  to { transform: translate3d(var(--p-drift, 110px), 114vh, 0) rotate(365deg) rotateX(220deg); opacity: 0; }
+}
+@keyframes moshi-leaf-fall {
+  0% { opacity: 0; transform: translateY(-14vh) rotate(-22deg); }
+  10% { opacity: var(--p-opacity, 0.68); }
+  32% { transform: translate3d(var(--p-sway, 52px), 30vh, 0) rotate(28deg); }
+  65% { transform: translate3d(calc(var(--p-sway, 52px) * -0.7), 66vh, 0) rotate(-32deg); opacity: var(--p-opacity, 0.6); }
+  to { transform: translate3d(var(--p-drift, 64px), 114vh, 0) rotate(42deg); opacity: 0; }
+}
+@keyframes moshi-mote-float {
+  0% { opacity: 0; transform: translateY(10vh) scale(0.8); }
+  25% { opacity: var(--p-opacity, 0.55); }
+  75% { opacity: var(--p-opacity, 0.45); }
+  to { transform: translate3d(var(--p-drift, 40px), -26vh, 0) scale(1.15); opacity: 0; }
+}
+@keyframes moshi-food-fall {
+  0% { opacity: 0; transform: translateY(-14vh) rotate(0) scale(0.96); }
+  10% { opacity: var(--p-opacity, 0.72); }
+  50% { transform: translate3d(var(--p-sway, 28px), 50vh, 0) rotate(145deg) scale(1); opacity: var(--p-opacity, 0.68); }
+  to { transform: translate3d(var(--p-drift, -24px), 114vh, 0) rotate(295deg) scale(0.92); opacity: 0; }
+}
+@keyframes moshi-ultron-spark {
+  0% { opacity: 0; transform: translateY(108vh) rotate(14deg) scaleY(1); }
+  12% { opacity: var(--p-opacity, 0.72); }
+  70% { opacity: var(--p-opacity, 0.5); }
+  to { transform: translate3d(var(--p-drift, 86px), -10vh, 0) rotate(18deg) scaleY(1.35); opacity: 0; }
+}
+@keyframes moshi-ultron-ash {
+  0% { opacity: 0; transform: translate(-10vw, -4vh) rotate(0); }
+  15% { opacity: var(--p-opacity, 0.52); }
+  80% { opacity: var(--p-opacity, 0.4); }
+  to { opacity: 0; transform: translate(42vw, 48vh) rotate(190deg); }
+}
+@keyframes moshi-ultron-scan {
+  0% { opacity: 0; transform: translateY(-10vh); }
+  14% { opacity: 0.46; }
+  84% { opacity: 0.24; }
+  to { opacity: 0; transform: translateY(110vh); }
+}
+@keyframes moshi-branch-sway {
+  0%, to { transform: rotate(0) translate(0); }
+  50% { transform: rotate(1.6deg) translate(4px, 3px); }
+}
+@keyframes moshi-holo-scan {
+  0% { opacity: 0; transform: translateY(-100%); }
+  18% { opacity: 0.55; }
+  82% { opacity: 0.45; }
+  to { opacity: 0; transform: translateY(100%); }
+}
+
+.moshi-branch-sway { transform-origin: 0 0; animation: 9s ease-in-out infinite moshi-branch-sway; }
+.moshi-branch-sway-br { transform-origin: 100% 100%; animation: 11s ease-in-out infinite reverse moshi-branch-sway; }
+.moshi-spin-slow { animation: 5.2s linear infinite moshi-spin-slow; }
+.moshi-spin-rev { animation: 34s linear infinite moshi-spin-rev; }
+.moshi-holo-scan { animation: 3.4s linear infinite moshi-holo-scan; }
+
+/* =====================================================================
+   ULTRON MODE — PURE AMOLED #020508 + ELECTRIC CYAN #00E5FF HUD
+   ===================================================================== */
+.ultron-hud-shell {
+  background-color: #020508;
+  color: #e8faff;
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(0, 140, 255, 0.14) 0%, rgba(22, 77, 112, 0.08) 38%, transparent 70%),
+    linear-gradient(rgba(0, 229, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 229, 255, 0.025) 1px, transparent 1px);
+  background-size: 100% 100%, 44px 44px, 44px 44px;
+}
+
+.ultron-glass {
+  background: linear-gradient(155deg, rgba(6, 18, 28, 0.78) 0%, rgba(2, 7, 12, 0.88) 100%);
+  border: 1px solid rgba(0, 229, 255, 0.24);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 rgba(0, 229, 255, 0.22), 0 12px 34px rgba(0, 0, 0, 0.65);
+}
+
+.ultron-title-font {
+  font-family: var(--font-heading);
+}
+
+@keyframes ultron-scan-sweep {
+  0% { transform: translateY(-100%); opacity: 0; }
+  12% { opacity: 0.75; }
+  85% { opacity: 0.5; }
+  100% { transform: translateY(100vh); opacity: 0; }
+}
+
+@keyframes ultron-boot-line {
+  0% { transform: scaleX(0); opacity: 0; }
+  30% { transform: scaleX(1); opacity: 1; }
+  75% { transform: translateY(-28vh) scaleX(1); opacity: 0.7; }
+  100% { transform: translateY(-48vh) scaleX(1.1); opacity: 0; }
+}
+
+@keyframes ultron-ring-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ultron-ring-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes ultron-particle-drift {
+  0% { transform: translateY(0px) translateX(0px); opacity: 0; }
+  20% { opacity: 0.75; }
+  80% { opacity: 0.45; }
+  100% { transform: translateY(-76px) translateX(18px); opacity: 0; }
+}
+
+.ultron-scanline {
+  animation: ultron-scan-sweep 4.8s linear infinite;
+}
+
+.ultron-ring-cw {
+  animation: ultron-ring-cw 22s linear infinite;
+}
+
+.ultron-ring-ccw {
+  animation: ultron-ring-ccw 30s linear infinite;
+}
+
+.ultron-ring-fast {
+  animation: ultron-ring-cw 5.5s linear infinite;
+}
+
+.ultron-boot-line {
+  animation: ultron-boot-line 1.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ultron-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  background: rgba(0, 229, 255, 0.2);
+  border-radius: 999px;
+  outline: none;
+}
+
+.ultron-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #00e5ff;
+  border: 2px solid #020508;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.85);
+  cursor: pointer;
+}
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Theme-adaptive semantic status colors so light & dark themes stay sharp */
+.aveylo-status-ok { color: #34d399; }
+.aveylo-status-warn { color: #fbbf24; }
+.aveylo-status-err { color: #f87171; }
+.aveylo-notice-ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #a7f3d0;
+}
+.aveylo-notice-err {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fecaca;
+}
+[data-moshi-scheme="light"] .aveylo-status-ok { color: #047857; }
+[data-moshi-scheme="light"] .aveylo-status-warn { color: #b45309; }
+[data-moshi-scheme="light"] .aveylo-status-err { color: #b91c1c; }
+[data-moshi-scheme="light"] .aveylo-notice-ok {
+  border-color: rgba(5, 150, 105, 0.4);
+  background: rgba(16, 185, 129, 0.14);
+  color: #065f46;
+}
+[data-moshi-scheme="light"] .aveylo-notice-err {
+  border-color: rgba(220, 38, 38, 0.4);
+  background: rgba(239, 68, 68, 0.14);
+  color: #991b1b;
+}
+
+/* Authentic OpenUltron Beast Mode HUD (AMOLED #020305 + crimson #FF2038 + cyan #00E5FF) */
+.jv-beast {
+  background: radial-gradient(ellipse at 50% 42%, #1d050a 0%, #070204 56%, #020305 100%);
+  color: #f4f6fb;
+  font-family: var(--font-body);
+}
+
+.jv-beast-grid {
+  background-image:
+    linear-gradient(rgba(255, 32, 56, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 32, 56, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at center, #000 28%, transparent 78%);
+}
+
+.jv-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 32, 56, 0.28);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgba(16, 6, 10, 0.86) 0%, rgba(5, 7, 11, 0.9) 100%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+}
+
+.jv-panel::before,
+.jv-panel::after {
+  content: "";
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-color: var(--jv-acc, #ff2038);
+  border-style: solid;
+  pointer-events: none;
+}
+.jv-panel::before {
+  top: -1px;
+  left: -1px;
+  border-width: 2px 0 0 2px;
+  border-top-left-radius: 12px;
+}
+.jv-panel::after {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: 12px;
+}
+
+.r1 { animation: ultron-ring-cw 120s linear infinite; }
+.r2 { animation: ultron-ring-ccw 42s linear infinite; }
+.r3 { animation: ultron-ring-cw 70s linear infinite; }
+.r4 { animation: ultron-ring-ccw 28s linear infinite; }
+.r5 { animation: ultron-ring-cw 18s linear infinite; }
+
+.aveylo-signature-glow {
+  text-shadow: 0 0 18px rgba(var(--moshi-accent-rgb), 0.55);
+}
+
+/* Preserve reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

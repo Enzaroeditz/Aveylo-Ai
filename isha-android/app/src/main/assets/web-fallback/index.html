@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MOSHI Android — Companion Shell</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #060a0f;
+        color: #e6f4f5;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      .card {
+        max-width: 440px;
+        background: #0c1218;
+        border: 1px solid rgba(94, 234, 212, 0.25);
+        border-radius: 16px;
+        padding: 20px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 20px;
+        color: #5eead4;
+      }
+      p {
+        margin: 0 0 12px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #cbd5e1;
+      }
+      code {
+        font-family: monospace;
+        background: rgba(255, 255, 255, 0.08);
+        padding: 2px 6px;
+        border-radius: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>MOSHI Android Shell Ready</h1>
+      <p>
+        Bundled web assets were not generated yet in
+        <code>assets/web/</code>. Run <code>npm run build:android-web</code> from
+        the workspace root before packaging the APK.
+      </p>
+      <p id="bridge-status">Checking native bridge...</p>
+    </div>
+    <script>
+      const el = document.getElementById('bridge-status');
+      if (window.MoshiNative && typeof window.MoshiNative.getState === 'function') {
+        const s = JSON.parse(window.MoshiNative.getState());
+        el.textContent = 'Native bridge active · Phase ' + s.phase + ' · State: ' + s.characterState;
+      } else {
+        el.textContent = 'Running outside Android WebView.';
+      }
+    </script>
+  </body>
+</html>
