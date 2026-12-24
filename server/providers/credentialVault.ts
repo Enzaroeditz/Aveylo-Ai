@@ -134,7 +134,8 @@ class CredentialVault {
       }
       if (parsed.providerEntries && typeof parsed.providerEntries === 'object') {
         for (const [providerId, item] of Object.entries(parsed.providerEntries)) {
-          if (providerId in PROVIDER_MAP && item && typeof item === 'object' && item.encryptedKey) {
+          if (item && typeof item === 'object' && item.encryptedKey) {
+            // Preserve legacy encrypted entries safely during migration; active UI/routing only exposes PROVIDER_MAP entries.
             this.providerEntries.set(providerId as ProviderId, item);
           }
         }

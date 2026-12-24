@@ -89,11 +89,14 @@ export const OpenUltronOrbScene: React.FC<OpenUltronOrbSceneProps> = ({
     const resize = () => {
       const w = Math.max(wrap.clientWidth, 120);
       const h = Math.max(wrap.clientHeight, 120);
+      // neuralOrb.ts renders gl.viewport(0, 0, S, S) using drawingBufferWidth,
+      // so a square canvas keeps the orb centered inside the tactical rings on portrait mobile.
+      const side = Math.min(w, h);
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
+      canvas.width = Math.floor(side * dpr);
+      canvas.height = Math.floor(side * dpr);
+      canvas.style.width = `${side}px`;
+      canvas.style.height = `${side}px`;
     };
     resize();
     const ro = new ResizeObserver(resize);
@@ -163,7 +166,7 @@ export const OpenUltronOrbScene: React.FC<OpenUltronOrbSceneProps> = ({
     <div ref={wrapRef} className={`relative w-full h-full flex items-center justify-center overflow-hidden ${className}`}>
       <canvas
         ref={canvasRef}
-        className="w-full h-full block"
+        className="block shrink-0"
         style={{
           transform: `scale(${profile.scale}) translate(${profile.offsetX}%, ${profile.offsetY}%)`,
           filter: `brightness(${profile.brightness}) contrast(${profile.contrast})`,

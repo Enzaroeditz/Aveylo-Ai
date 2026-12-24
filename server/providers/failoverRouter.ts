@@ -47,15 +47,15 @@ const DEFAULT_CONFIG: ProviderSystemConfig = {
       enabled: true,
     },
     primary_brain: {
-      providerId: 'groq',
-      model: 'llama-3.3-70b-versatile',
+      providerId: 'gemini',
+      model: 'gemini-2.5-flash',
       temperature: 0.7,
       timeoutMs: 20_000,
       enabled: true,
     },
     secondary_brain: {
-      providerId: 'openrouter',
-      model: 'openai/gpt-4o-mini',
+      providerId: 'openai',
+      model: 'gpt-4o-mini',
       temperature: 0.7,
       timeoutMs: 20_000,
       enabled: true,
@@ -150,6 +150,26 @@ export class ProviderFailoverRouter {
       this.metrics[slot].model = next.model;
     }
     this.config.slots[slot] = next;
+
+    // Prevent the same provider from occupying both primary and secondary brain roles
+    if (
+      (slot === 'primary_brain' || slot === 'secondary_brain') &&
+      next.enabled &&
+      next.providerId
+    ) {
+      const otherSlot: CredentialSlotId = slot === 'primary_brain' ? 'secondary_brain' : 'primary_brain';
+      if (this.config.slots[otherSlot].providerId === next.providerId) {
+        const alternate: ProviderId = next.providerId === 'gemini' ? 'openai' : 'gemini';
+        this.config.slots[otherSlot] = {
+          ...this.config.slots[otherSlot],
+          providerId: alternate,
+          model: PROVIDER_MAP[alternate].defaultModel,
+        };
+        this.metrics[otherSlot] = createEmptyMetrics(otherSlot, this.config.slots[otherSlot]);
+        this.latencySamples[otherSlot] = [];
+        this.syncHealthBaseline(otherSlot);
+      }
+    }
 
     if (!next.enabled) {
       this.metrics[slot].healthState = 'DISABLED';

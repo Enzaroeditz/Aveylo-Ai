@@ -21,11 +21,11 @@ class GeminiLiveTransportParserTest {
         )
         val setup = JSONObject(raw).getJSONObject("setup")
         assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", setup.getString("model"))
-        val voice = setup.getJSONObject("generation_config")
-            .getJSONObject("speech_config")
-            .getJSONObject("voice_config")
-            .getJSONObject("prebuilt_voice_config")
-            .getString("voice_name")
+        val voice = setup.getJSONObject("generationConfig")
+            .getJSONObject("speechConfig")
+            .getJSONObject("voiceConfig")
+            .getJSONObject("prebuiltVoiceConfig")
+            .getString("voiceName")
         assertEquals("Leda", voice)
     }
 
@@ -55,5 +55,21 @@ class GeminiLiveTransportParserTest {
 
         val badJson = GeminiLiveTransport.parseServerMessages("not-json")
         assertTrue(badJson.first() is LiveServerEvent.Error)
+
+        val snakeFrame = """
+            {
+              "server_content": {
+                "model_turn": {
+                  "parts": [{ "inline_data": { "mime_type": "audio/pcm", "data": "BBBB" } }]
+                },
+                "output_transcription": { "text": "Namaste!" },
+                "turn_complete": true
+              }
+            }
+        """.trimIndent()
+        val snakeParsed = GeminiLiveTransport.parseServerMessages(snakeFrame)
+        assertTrue(snakeParsed.contains(LiveServerEvent.AudioOutput("BBBB")))
+        assertTrue(snakeParsed.contains(LiveServerEvent.OutputTranscript("Namaste!")))
+        assertTrue(snakeParsed.contains(LiveServerEvent.TurnComplete))
     }
 }

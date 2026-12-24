@@ -42,14 +42,14 @@ test('failover router switches to secondary on 503 while preserving conversation
     sleep: async () => {},
     invoke: async (req, ctx): Promise<BrainResponse> => {
       capturedHistories.push(req.messages.map((m) => ({ role: m.role, text: m.text })));
-      if (ctx.providerId === 'groq') {
+      if (ctx.providerId === 'gemini') {
         primaryCalls += 1;
         throw Object.assign(new Error('Service Unavailable'), {
           classified: {
             category: 'server_error',
             status: 503,
             code: 'PROVIDER_TEMPORARY_ERROR',
-            message: 'Groq temporarily unavailable (HTTP 503).',
+            message: 'Gemini temporarily unavailable (HTTP 503).',
             retryable: true,
             failoverEligible: true,
             healthState: 'UNAVAILABLE',
@@ -58,9 +58,9 @@ test('failover router switches to secondary on 503 while preserving conversation
       }
       secondaryCalls += 1;
       return {
-        text: 'Backup response from OpenRouter.',
-        providerId: 'openrouter',
-        model: 'openai/gpt-4o-mini',
+        text: 'Backup response from OpenAI.',
+        providerId: 'openai',
+        model: 'gpt-4o-mini',
         latencyMs: 120,
       };
     },
@@ -78,7 +78,7 @@ test('failover router switches to secondary on 503 while preserving conversation
 
   assert.equal(result.usedSlot, 'secondary_brain');
   assert.equal(result.failoverOccurred, true);
-  assert.equal(result.response.text, 'Backup response from OpenRouter.');
+  assert.equal(result.response.text, 'Backup response from OpenAI.');
   assert.equal(primaryCalls, 2); // 1 initial + 1 bounded retry
   assert.equal(secondaryCalls, 1);
   // Conversation history preserved verbatim for backup provider
@@ -91,7 +91,7 @@ test('failover router switches to secondary on 503 while preserving conversation
     systemPrompt: 'You are Aveylo.',
     messages: [{ role: 'user', text: 'What is my name?' }],
   });
-  assert.equal(cached.response.text, 'Backup response from OpenRouter.');
+  assert.equal(cached.response.text, 'Backup response from OpenAI.');
   assert.equal(secondaryCalls, 1);
 });
 
@@ -164,7 +164,7 @@ test('primary brain auto-recovers after cooldown elapses', async () => {
     sleep: async () => {},
     resolveKey: () => ({ key: 'valid-key', source: 'vault' }),
     invoke: async (_req, ctx): Promise<BrainResponse> => {
-      if (ctx.providerId === 'groq' && !primaryHealthy) {
+      if (ctx.providerId === 'gemini' && !primaryHealthy) {
         throw Object.assign(new Error('Down'), {
           classified: {
             category: 'server_error',
@@ -198,4 +198,15 @@ test('primary brain auto-recovers after cooldown elapses', async () => {
   const recovered = await router.execute({ requestId: 'r3', systemPrompt: '', messages: [{ role: 'user', text: '3' }] });
   assert.equal(recovered.usedSlot, 'primary_brain');
   assert.ok(recovered.recoveryNotice?.includes('recovered'));
+});
+
+test('failover router prevents primary and secondary from holding the same provider', () => {
+  const router = new ProviderFailoverRouter();
+  assert.equal(router.getConfig().slots.primary_brain.providerId, 'gemini');
+  assert.equal(router.getConfig().slots.secondary_brain.providerId, 'openai');
+
+  router.updateSlotConfig('primary_brain', { providerId: 'openai', model: 'gpt-4o-mini' });
+  const after = router.getConfig();
+  assert.equal(after.slots.primary_brain.providerId, 'openai');
+  assert.equal(after.slots.secondary_brain.providerId, 'gemini');
 });

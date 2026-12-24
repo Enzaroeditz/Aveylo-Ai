@@ -100,10 +100,7 @@ async function startServer() {
     const geminiReady = Boolean(getGeminiApiKey());
     const anyProviderReady =
       geminiReady ||
-      Boolean(credentialVault.resolveProviderKey('groq').key) ||
-      Boolean(credentialVault.resolveProviderKey('openrouter').key) ||
-      Boolean(credentialVault.resolveProviderKey('openai').key) ||
-      Boolean(credentialVault.resolveProviderKey('anthropic').key);
+      Boolean(credentialVault.resolveProviderKey('openai').key);
     res.json({
       ok: true,
       app: 'Aveylo',
@@ -927,10 +924,6 @@ async function startServer() {
           providerId: pid,
           apiKey: keyInfo.key,
           model,
-          customEndpoint:
-            pid === 'custom_openai_compat'
-              ? failoverRouter.getConfig().slots.secondary_brain.customEndpoint
-              : undefined,
         });
         credentialVault.recordProviderProbe(pid, true, result.latencyMs, null);
         res.json({

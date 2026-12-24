@@ -19,6 +19,7 @@ import {
 import { MoshiOrbCore } from '../MoshiOrbCore';
 import { SentinelScene } from '../../holograms/sentinel/SentinelScene';
 import { OpenUltronOrbScene } from '../../holograms/openultron/OpenUltronOrbScene';
+import { ReactorV2Scene } from '../../holograms/reactor/ReactorV2Scene';
 import type { SentinelState, SentinelStats } from '../../holograms/sentinel/SentinelTypes';
 import type { IshaOrbState } from '../../types/isha';
 import type { AccentTone, ChatMessage, NavSection, OrbIntensity } from '../../types/moshi';
@@ -193,15 +194,13 @@ export const UltronBeastModeView: React.FC<UltronBeastModeViewProps> = ({
         )}
 
         {selectedHologram === 'ultron_reactor_v2' && (
-          <iframe
-            title="Ultron Reactor v2 Hologram"
-            src="/assets/aistudio/MOSHI_Reactor_v2_47887b1b.html"
-            className="w-full h-full border-0 bg-[#020508]"
-            sandbox="allow-scripts allow-same-origin"
-            style={{
-              transform: `scale(${activeProfile.scale}) translate(${activeProfile.offsetX}%, ${activeProfile.offsetY}%)`,
-              filter: `brightness(${activeProfile.brightness}) contrast(${activeProfile.contrast})`,
-            }}
+          <ReactorV2Scene
+            orbState={orbState}
+            profile={activeProfile}
+            micRmsRef={micRmsRef}
+            outputRmsRef={outputRmsRef}
+            reducedMotion={reducedMotion}
+            className="w-full h-full"
           />
         )}
 
@@ -358,7 +357,15 @@ export const UltronBeastModeView: React.FC<UltronBeastModeViewProps> = ({
               >
                 <span style={{ color: accentColor }}>System</span>
                 <span className="flex items-center gap-1.5 text-[10px] text-white/60">
-                  <span>{isOnline ? (hasApiKey ? 'ONLINE' : 'NO KEY') : 'OFFLINE'}</span>
+                  <span>
+                    {!isOnline
+                      ? 'OFFLINE'
+                      : hasApiKey === null
+                        ? 'INITIALIZING'
+                        : hasApiKey
+                          ? 'ONLINE'
+                          : 'NOT CONFIGURED'}
+                  </span>
                   {folded.sys ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
                 </span>
               </button>

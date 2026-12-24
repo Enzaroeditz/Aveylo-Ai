@@ -171,7 +171,7 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
             </span>
             {(!isOnline || hasApiKey === false) && (
               <span className="hidden md:inline text-[10px] tracking-[0.12em] text-[var(--moshi-accent)] truncate">
-                {!isOnline ? 'OFFLINE' : 'KEY MISSING'}
+                {!isOnline ? 'OFFLINE' : 'NOT CONFIGURED'}
               </span>
             )}
           </div>

@@ -58,9 +58,9 @@ class NativeProviderClient {
         val started = System.currentTimeMillis()
         return try {
             val request = when (id) {
-                "anthropic" -> buildAnthropicRequest(apiKey, chosenModel, systemPrompt, messages)
                 "gemini" -> buildGeminiRequest(apiKey, chosenModel, systemPrompt, messages)
-                else -> buildOpenAiCompatRequest(id, apiKey, chosenModel, systemPrompt, messages)
+                "openai" -> buildOpenAiRequest(apiKey, chosenModel, systemPrompt, messages)
+                else -> throw IllegalArgumentException("Unsupported provider: $id (only gemini and openai are supported)")
             }
             client.newCall(request).execute().use { resp ->
                 val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
@@ -85,7 +85,6 @@ class NativeProviderClient {
                     )
                 }
                 val text = when (id) {
-                    "anthropic" -> extractAnthropicText(body)
                     "gemini" -> extractGeminiText(body)
                     else -> extractOpenAiText(body)
                 }
@@ -110,22 +109,12 @@ class NativeProviderClient {
         }
     }
 
-    private fun buildOpenAiCompatRequest(
-        id: String,
+    private fun buildOpenAiRequest(
         apiKey: String,
         model: String,
         systemPrompt: String,
         messages: List<Pair<String, String>>
     ): Request {
-        val baseUrl = when (id) {
-            "groq" -> "https://api.groq.com/openai/v1"
-            "openrouter" -> "https://openrouter.ai/api/v1"
-            "openai" -> "https://api.openai.com/v1"
-            "xai_grok" -> "https://api.x.ai/v1"
-            "deepseek" -> "https://api.deepseek.com"
-            "mistral" -> "https://api.mistral.ai/v1"
-            else -> throw IllegalArgumentException("Unsupported provider: $id")
-        }
         val msgArr = JSONArray()
         if (systemPrompt.isNotBlank()) {
             msgArr.put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -137,36 +126,9 @@ class NativeProviderClient {
             .put("model", model)
             .put("messages", msgArr)
             .put("max_tokens", 512)
-        val builder = Request.Builder()
-            .url("$baseUrl/chat/completions")
-            .header("Authorization", "Bearer $apiKey")
-            .header("Content-Type", "application/json")
-        if (id == "openrouter") {
-            builder.header("HTTP-Referer", "https://aveylo.app")
-            builder.header("X-Title", "Aveylo AI")
-        }
-        return builder.post(payload.toString().toRequestBody(jsonMedia)).build()
-    }
-
-    private fun buildAnthropicRequest(
-        apiKey: String,
-        model: String,
-        systemPrompt: String,
-        messages: List<Pair<String, String>>
-    ): Request {
-        val msgArr = JSONArray()
-        for ((role, text) in messages) {
-            msgArr.put(JSONObject().put("role", if (role == "assistant") "assistant" else "user").put("content", text))
-        }
-        val payload = JSONObject()
-            .put("model", model)
-            .put("max_tokens", 512)
-            .put("messages", msgArr)
-        if (systemPrompt.isNotBlank()) payload.put("system", systemPrompt)
         return Request.Builder()
-            .url("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", apiKey)
-            .header("anthropic-version", "2023-06-01")
+            .url("https://api.openai.com/v1/chat/completions")
+            .header("Authorization", "Bearer $apiKey")
             .header("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(jsonMedia))
             .build()
@@ -208,12 +170,6 @@ class NativeProviderClient {
         ""
     }
 
-    private fun extractAnthropicText(body: String): String = try {
-        JSONObject(body).optJSONArray("content")?.optJSONObject(0)?.optString("text").orEmpty()
-    } catch (_: Exception) {
-        ""
-    }
-
     private fun extractGeminiText(body: String): String = try {
         JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)
             ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
@@ -235,15 +191,9 @@ class NativeProviderClient {
 
     companion object {
         fun defaultModelFor(providerId: String): String = when (providerId) {
-            "groq" -> "llama-3.3-70b-versatile"
-            "openrouter" -> "openai/gpt-4o-mini"
             "gemini" -> "gemini-2.5-flash"
             "openai" -> "gpt-4o-mini"
-            "anthropic" -> "claude-3-5-haiku-latest"
-            "xai_grok" -> "grok-3-mini"
-            "deepseek" -> "deepseek-chat"
-            "mistral" -> "mistral-small-latest"
-            else -> "llama-3.3-70b-versatile"
+            else -> "gemini-2.5-flash"
         }
     }
 }

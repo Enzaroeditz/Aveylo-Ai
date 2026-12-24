@@ -88,7 +88,7 @@ export const HOLOGRAM_CATALOG: readonly HologramCatalogEntry[] = [
     code: '03',
     name: 'Ultron Reactor v2',
     tagline: 'Supplied holographic globe reactor with tactical HUD rings',
-    engine: 'MOSHI_Reactor_v2 asset',
+    engine: 'Bundled Three.js Globe',
     offlineReady: false,
   },
   {

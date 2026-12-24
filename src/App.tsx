@@ -37,6 +37,7 @@ import { MoshiChat } from './components/MoshiChat';
 import { MoshiHome } from './components/MoshiHome';
 import { MoshiNavigation } from './components/MoshiNavigation';
 import { SettingsModal } from './components/SettingsModal';
+import { loadSavedRoutingPrefs } from './components/settings/AiEngineManagementPage';
 import { ThemeBackdrop } from './components/ThemeBackdrop';
 import { AveyloStartupOverlay } from './components/startup/AveyloStartupOverlay';
 import {
@@ -454,83 +455,200 @@ export function App() {
     saveSecureItem(ENCRYPTED_MEMORIES_KEY, memories, true).catch(() => undefined);
   }, [memories]);
 
-  // Check backend health & online/offline status without misreporting server failure as KEY MISSING
-  useEffect(() => {
-    const checkHealth = async () => {
-      if (isAndroidNativeHost()) {
-        const native = getNativeBridgeState();
-        const provRes = getNativeProviderStatuses();
-        const geminiConfigured =
-          native.credential.isConfigured ||
-          Boolean(provRes?.providers?.gemini?.configured);
-        const groqConfigured = Boolean(provRes?.providers?.groq?.configured);
-        const openRouterConfigured = Boolean(provRes?.providers?.openrouter?.configured);
+  // Unified health & credential sync without misreporting standalone/unreachable server as KEY MISSING
+  const refreshHealthAndCredentials = useCallback(async () => {
+    const routing = loadSavedRoutingPrefs();
+    const providerLabel = (id: 'gemini' | 'openai' | 'none') =>
+      id === 'gemini' ? 'Google Gemini' : id === 'openai' ? 'OpenAI' : 'Disabled';
 
-        connectionManager.updateSubsystem(
-          'androidBridge',
-          'CONNECTED',
-          'Native Android Keystore & voice bridge active'
-        );
-        connectionManager.updateSubsystem(
-          'primaryBrain',
-          groqConfigured ? 'READY' : 'NOT CONFIGURED',
-          groqConfigured ? 'Groq key stored in Android Keystore' : 'Add Groq key in AI Engine Management'
-        );
+    if (isAndroidNativeHost()) {
+      const native = getNativeBridgeState();
+      const provRes = getNativeProviderStatuses();
+      const geminiMeta = provRes?.providers?.gemini;
+      const openaiMeta = provRes?.providers?.openai;
+
+      const geminiConfigured =
+        native.credential.isConfigured || Boolean(geminiMeta?.configured);
+      const geminiVerified =
+        native.credential.isVerified || Boolean(geminiMeta?.lastVerifiedAt);
+      const openaiConfigured = Boolean(openaiMeta?.configured);
+      const openaiVerified = Boolean(openaiMeta?.lastVerifiedAt);
+
+      const isConfiguredFor = (id: 'gemini' | 'openai') =>
+        id === 'gemini' ? geminiConfigured : openaiConfigured;
+      const isVerifiedFor = (id: 'gemini' | 'openai') =>
+        id === 'gemini' ? geminiVerified : openaiVerified;
+
+      connectionManager.updateSubsystem(
+        'androidBridge',
+        'CONNECTED',
+        'Native Android Keystore & voice bridge active'
+      );
+      connectionManager.updateSubsystem(
+        'primaryBrain',
+        isVerifiedFor(routing.primary)
+          ? 'VERIFIED'
+          : isConfiguredFor(routing.primary)
+            ? 'KEY SAVED'
+            : 'NOT CONFIGURED',
+        isVerifiedFor(routing.primary)
+          ? `${providerLabel(routing.primary)} verified`
+          : isConfiguredFor(routing.primary)
+            ? `${providerLabel(routing.primary)} key saved in Keystore`
+            : `Add ${providerLabel(routing.primary)} key in AI Engine Setup`
+      );
+      if (routing.secondary === 'none') {
+        connectionManager.updateSubsystem('secondaryBrain', 'NOT CONFIGURED', 'Secondary brain disabled');
+      } else {
         connectionManager.updateSubsystem(
           'secondaryBrain',
-          openRouterConfigured ? 'READY' : 'NOT CONFIGURED',
-          openRouterConfigured ? 'OpenRouter key stored in Android Keystore' : 'Optional backup key'
+          isVerifiedFor(routing.secondary)
+            ? 'VERIFIED'
+            : isConfiguredFor(routing.secondary)
+              ? 'KEY SAVED'
+              : 'NOT CONFIGURED',
+          isVerifiedFor(routing.secondary)
+            ? `${providerLabel(routing.secondary)} backup verified`
+            : isConfiguredFor(routing.secondary)
+              ? `${providerLabel(routing.secondary)} backup key saved`
+              : `Optional ${providerLabel(routing.secondary)} backup key`
         );
-        connectionManager.updateSubsystem(
-          'geminiLive',
-          native.credential.isVerified ? 'CONNECTED' : geminiConfigured ? 'READY' : 'NOT CONFIGURED',
-          native.credential.isVerified
-            ? `Verified (${native.credential.verifiedModel})`
-            : geminiConfigured
-              ? 'Key stored in Android Keystore'
-              : 'Add Gemini key for Live voice'
-        );
-        setHasApiKey(geminiConfigured || groqConfigured || openRouterConfigured);
       }
 
-      const healthUrl = connectionManager.resolveApiUrl('/api/health');
-      if (!healthUrl) {
+      // Separate Gemini credential readiness from active Live voice session state
+      if (isLiveActiveRef.current) {
         connectionManager.updateSubsystem(
-          'remoteBackend',
-          'NOT CONFIGURED',
-          'Standalone Android mode (direct provider APIs)'
+          'geminiLive',
+          'LISTENING',
+          'Native Gemini Live voice session active'
         );
+      } else {
+        connectionManager.updateSubsystem(
+          'geminiLive',
+          geminiVerified ? 'VERIFIED' : geminiConfigured ? 'KEY SAVED' : 'NOT CONFIGURED',
+          geminiVerified
+            ? 'Gemini key verified (session idle)'
+            : geminiConfigured
+              ? 'Gemini key saved in Keystore (session idle)'
+              : openaiConfigured
+                ? 'Text works via OpenAI — add Gemini key for Live voice'
+                : 'Add Google Gemini key for Live voice'
+        );
+      }
+
+      setHasApiKey(geminiConfigured || openaiConfigured);
+    }
+
+    const healthUrl = connectionManager.resolveApiUrl('/api/health');
+    if (!healthUrl) {
+      connectionManager.updateSubsystem(
+        'remoteBackend',
+        'STANDALONE MODE',
+        'Standalone Android mode (direct provider APIs)'
+      );
+      return;
+    }
+
+    try {
+      const started = performance.now();
+      const res = await fetch(healthUrl);
+      const latency = Math.round(performance.now() - started);
+      if (!res.ok) {
+        connectionManager.updateSubsystem('remoteBackend', 'SERVER UNAVAILABLE', `HTTP ${res.status}`);
         return;
       }
-
-      try {
-        const started = performance.now();
-        const res = await fetch(healthUrl);
-        const latency = Math.round(performance.now() - started);
-        if (!res.ok) {
-          connectionManager.updateSubsystem('remoteBackend', 'SERVER UNAVAILABLE', `HTTP ${res.status}`);
-          return;
+      const data = (await res.json()) as {
+        hasApiKey?: boolean;
+        hasAnyChatProvider?: boolean;
+        primaryBrain?: string;
+      };
+      connectionManager.updateSubsystem('remoteBackend', 'CONNECTED', `Backend online (${latency}ms)`, latency);
+      const serverReady = Boolean(data.hasApiKey || data.hasAnyChatProvider);
+      if (data.hasApiKey !== undefined || data.hasAnyChatProvider !== undefined) {
+        setHasApiKey((prev) => (isAndroidNativeHost() ? Boolean(prev || serverReady) : serverReady));
+      }
+      if (!isAndroidNativeHost()) {
+        let geminiReady = Boolean(data.hasApiKey);
+        let openaiReady = false;
+        let geminiVerified = false;
+        let openaiVerified = false;
+        const statusUrl = connectionManager.resolveApiUrl('/api/providers/status');
+        if (statusUrl) {
+          try {
+            const sr = await fetch(statusUrl);
+            if (sr.ok) {
+              const sJson = (await sr.json()) as {
+                providers?: Record<string, { configured?: boolean; lastVerifiedAt?: number | null }>;
+              };
+              const gm = sJson.providers?.gemini;
+              const oa = sJson.providers?.openai;
+              geminiReady = Boolean(gm?.configured);
+              geminiVerified = Boolean(gm?.lastVerifiedAt);
+              openaiReady = Boolean(oa?.configured);
+              openaiVerified = Boolean(oa?.lastVerifiedAt);
+            }
+          } catch {
+            // Fall back to /api/health flags if /api/providers/status fails
+          }
         }
-        const data = (await res.json()) as { hasApiKey?: boolean; primaryBrain?: string };
-        connectionManager.updateSubsystem('remoteBackend', 'CONNECTED', `Backend online (${latency}ms)`, latency);
-        if (data.hasApiKey !== undefined) {
-          setHasApiKey((prev) => (isAndroidNativeHost() ? Boolean(prev || data.hasApiKey) : Boolean(data.hasApiKey)));
+
+        const isCfg = (id: 'gemini' | 'openai') => (id === 'gemini' ? geminiReady : openaiReady);
+        const isVer = (id: 'gemini' | 'openai') => (id === 'gemini' ? geminiVerified : openaiVerified);
+
+        connectionManager.updateSubsystem(
+          'primaryBrain',
+          isVer(routing.primary) ? 'VERIFIED' : isCfg(routing.primary) ? 'KEY SAVED' : 'NOT CONFIGURED',
+          isVer(routing.primary)
+            ? `${providerLabel(routing.primary)} verified via backend`
+            : isCfg(routing.primary)
+              ? `${providerLabel(routing.primary)} key configured via backend`
+              : `Configure ${providerLabel(routing.primary)} in AI Engine Setup`
+        );
+        if (routing.secondary === 'none') {
+          connectionManager.updateSubsystem('secondaryBrain', 'NOT CONFIGURED', 'Secondary brain disabled');
+        } else {
+          connectionManager.updateSubsystem(
+            'secondaryBrain',
+            isVer(routing.secondary) ? 'VERIFIED' : isCfg(routing.secondary) ? 'KEY SAVED' : 'NOT CONFIGURED',
+            isVer(routing.secondary)
+              ? `${providerLabel(routing.secondary)} backup verified via backend`
+              : isCfg(routing.secondary)
+                ? `${providerLabel(routing.secondary)} backup key configured`
+                : `Optional ${providerLabel(routing.secondary)} backup key`
+          );
         }
         connectionManager.updateSubsystem(
           'geminiLive',
-          data.hasApiKey ? 'READY' : 'NOT CONFIGURED',
-          data.hasApiKey ? 'Server Gemini key ready' : 'Configure Gemini key in AI Engine Management'
-        );
-      } catch {
-        // NEVER equate unreachable server with KEY MISSING
-        connectionManager.updateSubsystem(
-          'remoteBackend',
-          'SERVER UNAVAILABLE',
-          'Backend unreachable — key status unknown'
+          isLiveActiveRef.current
+            ? 'LISTENING'
+            : geminiVerified
+              ? 'VERIFIED'
+              : geminiReady
+                ? 'KEY SAVED'
+                : 'NOT CONFIGURED',
+          isLiveActiveRef.current
+            ? 'Live voice session active'
+            : geminiVerified
+              ? 'Server Gemini key verified (session idle)'
+              : geminiReady
+                ? 'Server Gemini key configured (session idle)'
+                : openaiReady
+                  ? 'Text works via OpenAI — add Gemini key for Live voice'
+                  : 'Configure Gemini key for Live voice'
         );
       }
-    };
-    checkHealth();
+    } catch {
+      // NEVER equate unreachable server with KEY MISSING
+      connectionManager.updateSubsystem(
+        'remoteBackend',
+        'SERVER UNAVAILABLE',
+        'Backend unreachable — local Keystore status preserved'
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshHealthAndCredentials();
 
     if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
       navigator.permissions
@@ -549,7 +667,7 @@ export function App() {
         setStatusText('Core armed — speak to Aveylo');
       }
       addEvent('info', 'system', 'Network connection restored.');
-      checkHealth();
+      void refreshHealthAndCredentials();
     };
     const onOffline = () => {
       setIsOnline(false);
@@ -563,15 +681,26 @@ export function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [addEvent]);
+  }, [addEvent, refreshHealthAndCredentials]);
 
-  // Subscribe to native Android autonomous agent updates if hosted in APK
+  // Subscribe to native Android autonomous agent & credential updates if hosted in APK
   useEffect(() => {
     if (!isAndroidNativeHost()) return;
-    return subscribeNativeEvent<AutonomousAgentState>('onAgentUpdate', (payload) => {
+    const unsubAgent = subscribeNativeEvent<AutonomousAgentState>('onAgentUpdate', (payload) => {
       setAgentState(payload);
     });
-  }, []);
+    const unsubReady = subscribeNativeEvent('onNativeReady', () => {
+      void refreshHealthAndCredentials();
+    });
+    const unsubCred = subscribeNativeEvent('onCredentialState', () => {
+      void refreshHealthAndCredentials();
+    });
+    return () => {
+      unsubAgent();
+      unsubReady();
+      unsubCred();
+    };
+  }, [refreshHealthAndCredentials]);
 
   const appendMessage = useCallback((msg: ChatMessage) => {
     setMessages((prev) => [...prev.slice(-119), msg]);
@@ -991,7 +1120,9 @@ export function App() {
         setLiveAssistantSubtitle('');
         setOrbState('THINKING');
         setStatusText('Connecting live audio to Aveylo…');
+        const routing = loadSavedRoutingPrefs();
         const nativeAck = startNativeVoicePipeline({
+          modelId: routing.liveVoiceModel,
           voiceName: settingsRef.current.voice,
           voiceStyle: settingsRef.current.voiceStyle,
           userName: settingsRef.current.userName || 'Friend',
@@ -1864,6 +1995,9 @@ export function App() {
             onDeletePreset={(id) => {
               setPresets(deleteFavoritePreset(id));
               showNotice('Preset deleted.');
+            }}
+            onCredentialsChanged={() => {
+              void refreshHealthAndCredentials();
             }}
           />
         )}

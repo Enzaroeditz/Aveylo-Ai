@@ -12,6 +12,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.util.Log
@@ -46,6 +47,7 @@ class NativeAudioEngine(
     private var audioTrack: AudioTrack? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private var autoGainControl: AutomaticGainControl? = null
 
     private var recordingJob: Job? = null
     private var playbackJob: Job? = null
@@ -211,9 +213,13 @@ class NativeAudioEngine(
                         val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
                         if (read > 0) {
                             val chunk = buffer.copyOf(read)
+                            val rms = calculateRmsNormalized(chunk)
+                            // Track soft rolling ambient noise floor without hard-gating speech onset.
                             listener?.onMicPcmChunk(chunk)
-                            listener?.onAmplitudeChanged(calculateRmsNormalized(chunk))
-                        } else if (read < 0) {
+                            listener?.onAmplitudeChanged(rms)
+                        } else if (read == 0) {
+                            delay(10)
+                        } else {
                             delay(25)
                         }
                     } catch (e: Exception) {
@@ -269,6 +275,15 @@ class NativeAudioEngine(
             }
         } catch (e: Exception) {
             Log.w(TAG, "NS unavailable: ${e.message}")
+        }
+        try {
+            if (AutomaticGainControl.isAvailable()) {
+                autoGainControl = AutomaticGainControl.create(sessionId)?.apply {
+                    enabled = true
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "AGC unavailable: ${e.message}")
         }
     }
 
@@ -354,6 +369,12 @@ class NativeAudioEngine(
             ns?.release()
         } catch (_: Exception) {
         }
+        val agc = autoGainControl
+        autoGainControl = null
+        try {
+            agc?.release()
+        } catch (_: Exception) {
+        }
         val rec = audioRecord
         audioRecord = null
         try {
@@ -391,7 +412,12 @@ class NativeAudioEngine(
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(attributes)
                 .setAcceptsDelayedFocusGain(false)
-                .setOnAudioFocusChangeListener { }
+                .setOnAudioFocusChangeListener { focusChange ->
+                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                        clearPlaybackQueue()
+                        echoSuppressed = false
+                    }
+                }
                 .build()
             audioFocusRequest = req
             am.requestAudioFocus(req)

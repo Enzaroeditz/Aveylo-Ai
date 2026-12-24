@@ -429,6 +429,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::bridge.isInitialized) {
+            bridge.emitEvent("onNativeReady", JSONObject(bridge.getState()))
+        }
+    }
+
     override fun onDestroy() {
         try {
             unregisterReceiver(stopReceiver)
@@ -447,6 +454,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val RECORD_AUDIO_REQUEST = 77
         private const val NOTIF_REQUEST = 79
-        private const val DEFAULT_MODEL = "gemini-4-hydrogen"
+        private const val DEFAULT_MODEL = "gemini-2.5-flash"
     }
 }

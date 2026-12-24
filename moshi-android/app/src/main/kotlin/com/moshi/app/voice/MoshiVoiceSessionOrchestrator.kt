@@ -12,6 +12,9 @@ import com.moshi.app.audio.NativeAudioEngine
 import com.moshi.app.legacy.NativeAudioListener
 import com.moshi.app.legacy.VoiceLifecycleCoordinator
 import com.moshi.app.security.KeystoreCredentialStore
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 interface VoiceSessionEvents {
@@ -36,6 +39,11 @@ class MoshiVoiceSessionOrchestrator(
 ) {
     private val audioEngine = NativeAudioEngine()
     private val lastAmplitudeEmitMs = AtomicLong(0L)
+    private val echoGuardExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "moshi-echo-guard").apply { isDaemon = true }
+    }
+    @Volatile
+    private var echoGuardTask: ScheduledFuture<*>? = null
     private var transport: GeminiLiveTransport? = null
 
     @Volatile
@@ -84,6 +92,7 @@ class MoshiVoiceSessionOrchestrator(
 
                 override fun onAudioPcm24k(pcmBytes: ByteArray) {
                     audioEngine.setEchoSuppressed(true)
+                    scheduleEchoUnsuppress()
                     lifecycleCoordinator.update(thinking = false, speaking = true)
                     LiveVoiceService.updateStatus("Speaking", null)
                     audioEngine.queuePlaybackPcm24k(pcmBytes)
@@ -101,6 +110,7 @@ class MoshiVoiceSessionOrchestrator(
                 }
 
                 override fun onInterrupted() {
+                    clearEchoGuard()
                     audioEngine.clearPlaybackQueue()
                     audioEngine.setEchoSuppressed(false)
                     lifecycleCoordinator.update(thinking = false, speaking = false)
@@ -108,6 +118,7 @@ class MoshiVoiceSessionOrchestrator(
                 }
 
                 override fun onTurnComplete() {
+                    clearEchoGuard()
                     audioEngine.setEchoSuppressed(false)
                     lifecycleCoordinator.update(thinking = false, speaking = false)
                     LiveVoiceService.updateStatus("Listening", null)
@@ -115,6 +126,7 @@ class MoshiVoiceSessionOrchestrator(
                 }
 
                 override fun onError(code: String, message: String) {
+                    clearEchoGuard()
                     audioEngine.setEchoSuppressed(false)
                     LiveVoiceService.updateStatus("Error", message)
                     events.onSessionError(code, message)
@@ -175,6 +187,7 @@ class MoshiVoiceSessionOrchestrator(
     }
 
     fun interrupt() {
+        clearEchoGuard()
         audioEngine.clearPlaybackQueue()
         audioEngine.setEchoSuppressed(false)
         transport?.interrupt()
@@ -187,6 +200,7 @@ class MoshiVoiceSessionOrchestrator(
     }
 
     fun stop() {
+        clearEchoGuard()
         if (!isSessionActive && transport == null) return
         isSessionActive = false
         transport?.disconnect()
@@ -201,11 +215,28 @@ class MoshiVoiceSessionOrchestrator(
         events.onSessionStopped()
     }
 
+    private fun scheduleEchoUnsuppress() {
+        echoGuardTask?.cancel(false)
+        echoGuardTask = echoGuardExecutor.schedule({
+            audioEngine.setEchoSuppressed(false)
+            lifecycleCoordinator.update(speaking = false)
+        }, ECHO_SUPPRESS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun clearEchoGuard() {
+        echoGuardTask?.cancel(false)
+        echoGuardTask = null
+    }
+
     fun isNetworkAvailable(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return true
         val network: Network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    companion object {
+        private const val ECHO_SUPPRESS_TIMEOUT_MS = 1800L
     }
 }

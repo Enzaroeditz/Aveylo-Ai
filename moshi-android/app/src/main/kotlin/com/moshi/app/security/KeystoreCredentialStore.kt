@@ -97,15 +97,17 @@ class KeystoreCredentialStore(
     }
 
     fun metadata(activeModel: String): CredentialMetadata {
-        val configured = prefs.contains(KEY_CIPHER) && prefs.contains(KEY_IV)
+        val configured = (prefs.contains(KEY_CIPHER) && prefs.contains(KEY_IV)) ||
+            (prefs.contains(pKeyCipher("gemini")) && prefs.contains(pKeyIv("gemini")))
         val verifiedModel = prefs.getString(KEY_VERIFIED_MODEL, "") ?: ""
-        val verified = configured &&
-            prefs.getLong(KEY_VERIFIED_AT, 0L) > 0L &&
-            verifiedModel == activeModel
+        val verifiedAt = prefs.getLong(KEY_VERIFIED_AT, 0L).let {
+            if (it == 0L) prefs.getLong(pKeyVerified("gemini"), 0L) else it
+        }
+        val verified = configured && verifiedAt > 0L
         return CredentialMetadata(
             isConfigured = configured,
             isVerified = verified,
-            verifiedModel = verifiedModel,
+            verifiedModel = verifiedModel.ifBlank { if (verified) activeModel else "" },
             providerErrorCode = prefs.getString(KEY_ERROR_CODE, "") ?: ""
         )
     }
@@ -218,7 +220,7 @@ class KeystoreCredentialStore(
     private fun maskKey(raw: String): String {
         val t = raw.trim()
         if (t.length <= 8) return "${t.take(2)}••••${t.takeLast(1)}"
-        val prefix = listOf("sk-", "xai-", "AIza", "gsk_", "or-").firstOrNull { t.startsWith(it) } ?: t.take(3)
+        val prefix = listOf("sk-", "AIza").firstOrNull { t.startsWith(it) } ?: t.take(3)
         return "${prefix}••••${t.takeLast(4)}"
     }
 
@@ -262,15 +264,11 @@ class KeystoreCredentialStore(
         private const val KEY_VERIFIED_MODEL = "verifiedModel"
         private const val KEY_ERROR_CODE = "providerErrorCode"
 
+        // Active provider scope restricted to Google Gemini and OpenAI.
+        // Legacy encrypted keys remain untouched in SharedPreferences during migration.
         val SUPPORTED_PROVIDERS = setOf(
             "gemini",
-            "openai",
-            "anthropic",
-            "xai_grok",
-            "groq",
-            "deepseek",
-            "openrouter",
-            "mistral"
+            "openai"
         )
         val KEY_PATTERN = Regex("[A-Za-z0-9._-]{16,400}")
     }

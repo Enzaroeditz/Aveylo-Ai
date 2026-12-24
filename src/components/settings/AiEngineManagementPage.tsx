@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -7,8 +7,8 @@ import {
   EyeOff,
   Globe,
   KeyRound,
+  Mic,
   RefreshCw,
-  ServerOff,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -17,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  getNativeBridgeState,
   getNativeProviderStatuses,
   isAndroidNativeHost,
   removeNativeProviderKey,
@@ -32,18 +33,23 @@ import {
 } from '../../services/connectionManager';
 import { MOSHI_GLASS_PANEL, MOSHI_GLASS_SUBTLE } from '../../theme/moshiTheme';
 
-export type ProviderId =
-  | 'groq'
-  | 'openrouter'
-  | 'gemini'
-  | 'openai'
-  | 'anthropic'
-  | 'xai_grok'
-  | 'deepseek'
-  | 'mistral';
+export type ProviderId = 'gemini' | 'openai';
+
+export type CredentialDisplayState =
+  | 'INITIALIZING'
+  | 'NOT CONFIGURED'
+  | 'KEY SAVED'
+  | 'VERIFYING'
+  | 'VERIFIED'
+  | 'INVALID CREDENTIAL'
+  | 'MODEL UNAVAILABLE'
+  | 'QUOTA EXCEEDED'
+  | 'CONNECTION ERROR'
+  | 'OFFLINE';
 
 interface ProviderCardDef {
   id: ProviderId;
+  sectionNum: '01' | '02';
   name: string;
   short: string;
   tagline: string;
@@ -51,94 +57,52 @@ interface ProviderCardDef {
   models: string[];
   accent: string;
   placeholder: string;
-  recommendedRole?: 'PRIMARY BRAIN' | 'SECONDARY BRAIN' | 'PRIMARY VOICE';
+  supportsLiveVoice: boolean;
 }
 
 const PROVIDER_DEFS: ProviderCardDef[] = [
   {
-    id: 'groq',
-    name: 'Groq',
-    short: 'GQ',
-    tagline: 'Ultra-fast default primary reasoning brain (separate from xAI Grok).',
-    defaultModel: 'llama-3.3-70b-versatile',
-    models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen-qwq-32b'],
-    accent: '#F97316',
-    placeholder: 'gsk_...',
-    recommendedRole: 'PRIMARY BRAIN',
-  },
-  {
-    id: 'openrouter',
-    name: 'OpenRouter',
-    short: 'OR',
-    tagline: 'Default secondary failover brain with multi-model routing.',
-    defaultModel: 'openai/gpt-4o-mini',
-    models: ['openai/gpt-4o-mini', 'anthropic/claude-3.5-haiku', 'meta-llama/llama-3.3-70b-instruct'],
-    accent: '#6366F1',
-    placeholder: 'sk-or-...',
-    recommendedRole: 'SECONDARY BRAIN',
-  },
-  {
     id: 'gemini',
+    sectionNum: '01',
     name: 'Google Gemini',
     short: 'GM',
-    tagline: 'Primary Live audio voice engine & optional reasoning provider.',
+    tagline: 'Primary Live voice engine and reasoning brain (single shared credential).',
     defaultModel: 'gemini-2.5-flash',
-    models: ['gemini-2.5-flash', 'gemini-helium', 'gemini-4-hydrogen'],
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-helium', 'gemini-4-hydrogen'],
     accent: '#3B82F6',
     placeholder: 'AIza...',
-    recommendedRole: 'PRIMARY VOICE',
+    supportsLiveVoice: true,
   },
   {
     id: 'openai',
+    sectionNum: '02',
     name: 'OpenAI',
     short: 'OA',
-    tagline: 'GPT models via OpenAI Chat Completions API.',
+    tagline: 'GPT text reasoning brain. Voice sessions still require Google Gemini.',
     defaultModel: 'gpt-4o-mini',
     models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
     accent: '#10B981',
     placeholder: 'sk-...',
-  },
-  {
-    id: 'anthropic',
-    name: 'Anthropic Claude',
-    short: 'CL',
-    tagline: 'Claude models via Anthropic Messages API.',
-    defaultModel: 'claude-3-5-haiku-latest',
-    models: ['claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest', 'claude-sonnet-4-20250514'],
-    accent: '#D97706',
-    placeholder: 'sk-ant-...',
-  },
-  {
-    id: 'xai_grok',
-    name: 'xAI Grok',
-    short: 'XK',
-    tagline: 'xAI reasoning models (distinct from Groq Cloud).',
-    defaultModel: 'grok-3-mini',
-    models: ['grok-3-mini', 'grok-3', 'grok-2-latest'],
-    accent: '#A1A1AA',
-    placeholder: 'xai-...',
-  },
-  {
-    id: 'deepseek',
-    name: 'DeepSeek',
-    short: 'DS',
-    tagline: 'DeepSeek Chat & Reasoner OpenAI-compatible API.',
-    defaultModel: 'deepseek-chat',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
-    accent: '#0EA5E9',
-    placeholder: 'sk-...',
-  },
-  {
-    id: 'mistral',
-    name: 'Mistral AI',
-    short: 'MS',
-    tagline: 'Mistral models via La Plateforme API.',
-    defaultModel: 'mistral-small-latest',
-    models: ['mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest'],
-    accent: '#EC4899',
-    placeholder: 'mistral key...',
+    supportsLiveVoice: false,
   },
 ];
+
+export const LIVE_VOICE_MODELS = [
+  {
+    id: 'models/gemini-2.5-flash-native-audio-preview-09-2025',
+    label: 'Gemini 2.5 Flash Native Audio (Preview 09-2025)',
+  },
+  {
+    id: 'models/gemini-2.5-flash-native-audio-latest',
+    label: 'Gemini 2.5 Flash Native Audio (Latest)',
+  },
+  {
+    id: 'models/gemini-2.5-flash-native-audio-preview-12-2025',
+    label: 'Gemini 2.5 Flash Native Audio (Preview 12-2025)',
+  },
+];
+
+export const DEFAULT_LIVE_VOICE_MODEL = LIVE_VOICE_MODELS[0].id;
 
 interface ProviderRuntimeMeta {
   configured: boolean;
@@ -155,7 +119,10 @@ interface ServerProvidersSnapshot {
     slots?: {
       gemini_voice?: { providerId: string; model: string; voiceName?: string };
       primary_brain?: { providerId: string; model: string };
-      secondary_brain?: { providerId: string; model: string };
+      secondary_brain?: { providerId: string; model: string; enabled?: boolean };
+    };
+    failover?: {
+      autoFailoverEnabled?: boolean;
     };
   };
   providers?: Record<string, ProviderRuntimeMeta>;
@@ -164,15 +131,23 @@ interface ServerProvidersSnapshot {
   failoverCount?: number;
 }
 
+export interface RoutingPrefs {
+  primary: ProviderId;
+  secondary: ProviderId | 'none';
+  autoFailover: boolean;
+  liveVoiceModel: string;
+}
+
 export interface AiEngineManagementPageProps {
   onBack?: () => void;
   defaultVoice?: string;
   defaultLanguage?: 'hinglish' | 'hi' | 'en' | 'bn';
   onStatusUpdated?: (snap: ServerProvidersSnapshot) => void;
+  onCredentialsChanged?: () => void;
 }
 
-const PREFS_MODELS_KEY = 'aveylo_provider_models_v1';
-const PREFS_ROLES_KEY = 'aveylo_provider_roles_v1';
+export const PREFS_MODELS_KEY = 'aveylo_provider_models_v2';
+export const PREFS_ROLES_KEY = 'aveylo_provider_roles_v2';
 
 function emptyMeta(): ProviderRuntimeMeta {
   return {
@@ -186,22 +161,96 @@ function emptyMeta(): ProviderRuntimeMeta {
   };
 }
 
-function statusPillClass(status: SubsystemStatus | string): string {
+export function loadSavedRoutingPrefs(): RoutingPrefs {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_ROLES_KEY) || '{}') as Partial<RoutingPrefs>;
+    const primary: ProviderId = raw.primary === 'openai' ? 'openai' : 'gemini';
+    const rawSecondary = raw.secondary;
+    let secondary: ProviderId | 'none' =
+      rawSecondary === 'none'
+        ? 'none'
+        : rawSecondary === 'gemini' || rawSecondary === 'openai'
+          ? rawSecondary
+          : primary === 'gemini'
+            ? 'openai'
+            : 'gemini';
+    if (secondary === primary) {
+      secondary = primary === 'gemini' ? 'openai' : 'gemini';
+    }
+    const liveVoiceModel =
+      typeof raw.liveVoiceModel === 'string' && raw.liveVoiceModel.trim()
+        ? raw.liveVoiceModel.trim()
+        : DEFAULT_LIVE_VOICE_MODEL;
+    return {
+      primary,
+      secondary,
+      autoFailover: raw.autoFailover !== false,
+      liveVoiceModel,
+    };
+  } catch {
+    return {
+      primary: 'gemini',
+      secondary: 'openai',
+      autoFailover: true,
+      liveVoiceModel: DEFAULT_LIVE_VOICE_MODEL,
+    };
+  }
+}
+
+export function deriveCredentialState(
+  meta: ProviderRuntimeMeta,
+  opts: { initializing: boolean; verifying: boolean; online: boolean }
+): CredentialDisplayState {
+  if (opts.initializing) return 'INITIALIZING';
+  if (opts.verifying) return 'VERIFYING';
+  if (!opts.online && !meta.configured) return 'OFFLINE';
+  if (meta.lastError) {
+    const lower = meta.lastError.toLowerCase();
+    if (lower.includes('401') || lower.includes('invalid') || lower.includes('unauth') || lower.includes('api key')) {
+      return 'INVALID CREDENTIAL';
+    }
+    if (lower.includes('404') || lower.includes('model') || lower.includes('not found') || lower.includes('decommission')) {
+      return 'MODEL UNAVAILABLE';
+    }
+    if (lower.includes('429') || lower.includes('402') || lower.includes('quota') || lower.includes('billing') || lower.includes('rate')) {
+      return 'QUOTA EXCEEDED';
+    }
+    if (lower.includes('offline') || lower.includes('network') || lower.includes('timeout')) {
+      return 'CONNECTION ERROR';
+    }
+    return 'CONNECTION ERROR';
+  }
+  if (meta.lastVerifiedAt) return 'VERIFIED';
+  if (meta.configured) return 'KEY SAVED';
+  return 'NOT CONFIGURED';
+}
+
+function statusPillClass(status: SubsystemStatus | CredentialDisplayState | string): string {
   switch (status) {
     case 'READY':
+    case 'VERIFIED':
     case 'CONNECTED':
     case 'ACTIVE':
+    case 'LISTENING':
       return 'text-emerald-400 border-emerald-500/40 bg-emerald-500/10';
+    case 'KEY SAVED':
+    case 'STANDALONE MODE':
+      return 'text-sky-300 border-sky-500/40 bg-sky-500/10';
+    case 'INITIALIZING':
+    case 'VERIFYING':
     case 'CONNECTING':
     case 'RATE LIMITED':
-    case 'DEGRADED':
       return 'text-amber-300 border-amber-500/40 bg-amber-500/10';
     case 'INVALID KEY':
+    case 'INVALID CREDENTIAL':
     case 'AUTHENTICATION FAILED':
     case 'QUOTA EXCEEDED':
+    case 'MODEL UNAVAILABLE':
+    case 'PERMISSION DENIED':
     case 'OFFLINE':
       return 'text-red-400 border-red-500/40 bg-red-500/10';
     case 'SERVER UNAVAILABLE':
+    case 'CONNECTION ERROR':
       return 'text-orange-300 border-orange-500/40 bg-orange-500/10';
     default:
       return 'text-[var(--moshi-muted)] border-[var(--moshi-divider)] bg-transparent';
@@ -211,57 +260,47 @@ function statusPillClass(status: SubsystemStatus | string): string {
 export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
   onBack,
   onStatusUpdated,
+  onCredentialsChanged,
 }) => {
   const isAndroid = isAndroidNativeHost();
   const [connSnap, setConnSnap] = useState<ConnectionSnapshot>(() => connectionManager.getSnapshot());
+  const [initializing, setInitializing] = useState(true);
   const [serverReachable, setServerReachable] = useState<boolean | null>(null);
   const [vaultPersistence, setVaultPersistence] = useState<string>(isAndroid ? 'android_keystore' : 'server_vault');
-  const [providerMeta, setProviderMeta] = useState<Record<ProviderId, ProviderRuntimeMeta>>(() => {
-    const out = {} as Record<ProviderId, ProviderRuntimeMeta>;
-    for (const p of PROVIDER_DEFS) out[p.id] = emptyMeta();
-    return out;
+  const [providerMeta, setProviderMeta] = useState<Record<ProviderId, ProviderRuntimeMeta>>({
+    gemini: emptyMeta(),
+    openai: emptyMeta(),
   });
-
-  // UI state (keys are write-only and cleared immediately after save)
-  const [keyDrafts, setKeyDrafts] = useState<Record<ProviderId, string>>(() => {
-    const out = {} as Record<ProviderId, string>;
-    for (const p of PROVIDER_DEFS) out[p.id] = '';
-    return out;
-  });
-  const [showKey, setShowKey] = useState<Record<string, boolean>>({});
+  const [verifyingId, setVerifyingId] = useState<ProviderId | null>(null);
+  const [keyDrafts, setKeyDrafts] = useState<Record<ProviderId, string>>({ gemini: '', openai: '' });
+  const [showKey, setShowKey] = useState<Record<ProviderId, boolean>>({ gemini: false, openai: false });
   const [selectedModels, setSelectedModels] = useState<Record<ProviderId, string>>(() => {
-    const defaults = {} as Record<ProviderId, string>;
-    for (const p of PROVIDER_DEFS) defaults[p.id] = p.defaultModel;
+    const defaults: Record<ProviderId, string> = {
+      gemini: PROVIDER_DEFS[0].defaultModel,
+      openai: PROVIDER_DEFS[1].defaultModel,
+    };
     try {
       const saved = JSON.parse(localStorage.getItem(PREFS_MODELS_KEY) || '{}') as Record<string, string>;
-      for (const p of PROVIDER_DEFS) {
-        if (saved[p.id]) defaults[p.id] = saved[p.id];
-      }
+      if (saved.gemini) defaults.gemini = saved.gemini;
+      if (saved.openai) defaults.openai = saved.openai;
     } catch {
       // ignore
     }
     return defaults;
   });
-  const [roles, setRoles] = useState<{ primary: ProviderId; secondary: ProviderId; backupVoice: boolean }>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(PREFS_ROLES_KEY) || '{}') as {
-        primary?: ProviderId;
-        secondary?: ProviderId;
-        backupVoice?: boolean;
-      };
-      return {
-        primary: saved.primary || 'groq',
-        secondary: saved.secondary || 'openrouter',
-        backupVoice: saved.backupVoice !== false,
-      };
-    } catch {
-      return { primary: 'groq', secondary: 'openrouter', backupVoice: true };
-    }
-  });
-
+  const [roles, setRoles] = useState<RoutingPrefs>(() => loadSavedRoutingPrefs());
   const [backendDraft, setBackendDraft] = useState(connectionManager.getRemoteBackendUrl() || '');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [voiceActiveNow, setVoiceActiveNow] = useState(false);
+
+  // Diagnostic microphone meter (standalone test inside Section 03)
+  const [micTesting, setMicTesting] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const micStopRef = useRef<(() => void) | null>(null);
+
+  const geminiInputRef = useRef<HTMLInputElement | null>(null);
+  const openaiInputRef = useRef<HTMLInputElement | null>(null);
 
   const showNotice = useCallback((kind: 'ok' | 'err', text: string) => {
     setNotice({ kind, text });
@@ -271,6 +310,22 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
   }, []);
 
   useEffect(() => connectionManager.subscribe(setConnSnap), []);
+
+  useEffect(() => {
+    return () => {
+      micStopRef.current?.();
+      micStopRef.current = null;
+    };
+  }, []);
+
+  const persistRoles = useCallback((next: RoutingPrefs) => {
+    setRoles(next);
+    try {
+      localStorage.setItem(PREFS_ROLES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const mergeNativeStatuses = useCallback((raw?: Record<string, NativeProviderKeyStatus>) => {
     if (!raw) return;
@@ -315,14 +370,27 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
           return next;
         });
       }
-      if (snap.config?.slots?.primary_brain?.providerId || snap.config?.slots?.secondary_brain?.providerId) {
-        const pId = snap.config?.slots?.primary_brain?.providerId as ProviderId | undefined;
-        const sId = snap.config?.slots?.secondary_brain?.providerId as ProviderId | undefined;
+      const pSlot = snap.config?.slots?.primary_brain?.providerId;
+      const sSlot = snap.config?.slots?.secondary_brain?.providerId;
+      const sEnabled = snap.config?.slots?.secondary_brain?.enabled;
+      const autoFo = snap.config?.failover?.autoFailoverEnabled;
+      if (pSlot === 'gemini' || pSlot === 'openai') {
         setRoles((prev) => {
-          const next = {
+          const primary: ProviderId = pSlot;
+          let secondary: ProviderId | 'none' =
+            sEnabled === false
+              ? 'none'
+              : sSlot === 'gemini' || sSlot === 'openai'
+                ? sSlot
+                : prev.secondary;
+          if (secondary === primary) {
+            secondary = primary === 'gemini' ? 'openai' : 'gemini';
+          }
+          const next: RoutingPrefs = {
             ...prev,
-            ...(pId && PROVIDER_DEFS.some((d) => d.id === pId) ? { primary: pId } : {}),
-            ...(sId && PROVIDER_DEFS.some((d) => d.id === sId) ? { secondary: sId } : {}),
+            primary,
+            secondary,
+            autoFailover: autoFo !== undefined ? autoFo : prev.autoFailover,
           };
           return next;
         });
@@ -333,43 +401,47 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
   );
 
   const refreshAll = useCallback(async () => {
-    // 1. Always load Android Keystore metadata immediately if on APK
-    if (isAndroid) {
-      const nativeRes = getNativeProviderStatuses();
-      if (nativeRes?.ok && nativeRes.providers) {
-        mergeNativeStatuses(nativeRes.providers);
-        setVaultPersistence('android_keystore');
-      }
-    }
-
-    // 2. Probe Express/remote backend if URL is available — never lock UI if unreachable
-    const url = connectionManager.resolveApiUrl('/api/providers/status');
-    if (!url) {
-      setServerReachable(false);
-      connectionManager.updateSubsystem(
-        'remoteBackend',
-        'NOT CONFIGURED',
-        'Standalone Android mode — keys saved directly in Android Keystore'
-      );
-      return;
-    }
-
     try {
+      if (isAndroid) {
+        const bridge = getNativeBridgeState();
+        setVoiceActiveNow(Boolean(bridge.nativeVoiceActive));
+        const nativeRes = getNativeProviderStatuses();
+        if (nativeRes?.ok && nativeRes.providers) {
+          mergeNativeStatuses(nativeRes.providers);
+          setVaultPersistence('android_keystore');
+        }
+      }
+
+      const url = connectionManager.resolveApiUrl('/api/providers/status');
+      if (!url) {
+        setServerReachable(false);
+        connectionManager.updateSubsystem(
+          'remoteBackend',
+          'STANDALONE MODE',
+          'Direct HTTPS from Android Keystore — optional backend URL not set'
+        );
+        return;
+      }
+
       const started = performance.now();
       const res = await fetch(url);
       const latency = Math.round(performance.now() - started);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as ServerProvidersSnapshot;
       setServerReachable(true);
-      connectionManager.updateSubsystem('remoteBackend', 'CONNECTED', `Backend reachable (${latency}ms)`, latency);
+      connectionManager.updateSubsystem('remoteBackend', 'CONNECTED', `Remote backend reachable (${latency}ms)`, latency);
       mergeServerSnapshot(data);
     } catch {
       setServerReachable(false);
       connectionManager.updateSubsystem(
         'remoteBackend',
         'SERVER UNAVAILABLE',
-        'Backend unreachable — local provider management remains available'
+        isAndroid
+          ? 'Optional remote backend unreachable — standalone Android Keystore remains active'
+          : 'Backend unreachable — verify server status'
       );
+    } finally {
+      setInitializing(false);
     }
   }, [isAndroid, mergeNativeStatuses, mergeServerSnapshot]);
 
@@ -379,7 +451,7 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
 
   useEffect(() => {
     if (!isAndroid) return;
-    return subscribeNativeEvent<{
+    const unsubTest = subscribeNativeEvent<{
       ok: boolean;
       providerId: string;
       latencyMs?: number;
@@ -387,14 +459,23 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
       providers?: Record<string, NativeProviderKeyStatus>;
     }>('onProviderTestResult', (ev) => {
       setBusyId(null);
+      setVerifyingId(null);
       if (ev.providers) mergeNativeStatuses(ev.providers);
       if (ev.ok) {
-        showNotice('ok', `${ev.providerId} verified (${ev.latencyMs ?? 0}ms).`);
+        showNotice('ok', `${ev.providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} verified (${ev.latencyMs ?? 0}ms).`);
       } else {
-        showNotice('err', `${ev.providerId} test failed: ${ev.message || 'Check key or network.'}`);
+        showNotice('err', `${ev.providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} check failed: ${ev.message || 'Verify key or model.'}`);
       }
+      onCredentialsChanged?.();
     });
-  }, [isAndroid, mergeNativeStatuses, showNotice]);
+    const unsubVoice = subscribeNativeEvent<{ running?: boolean; setupComplete?: boolean }>('onLiveServiceState', (ev) => {
+      setVoiceActiveNow(Boolean(ev.running && ev.setupComplete));
+    });
+    return () => {
+      unsubTest();
+      unsubVoice();
+    };
+  }, [isAndroid, mergeNativeStatuses, onCredentialsChanged, showNotice]);
 
   const handleSaveKey = async (providerId: ProviderId) => {
     const rawKey = (keyDrafts[providerId] || '').trim();
@@ -406,12 +487,11 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
     try {
       if (isAndroid) {
         const ack = saveNativeProviderKey(providerId, rawKey);
-        if (!ack.ok) {
-          throw new Error(ack.message || 'Failed to save key in Android Keystore.');
-        }
+        if (!ack.ok) throw new Error(ack.message || 'Failed to save key in Android Keystore.');
         if (ack.providers) mergeNativeStatuses(ack.providers);
         setKeyDrafts((p) => ({ ...p, [providerId]: '' }));
-        showNotice('ok', `${providerId} key encrypted in Android Keystore.`);
+        showNotice('ok', `${providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} key encrypted in Android Keystore.`);
+        onCredentialsChanged?.();
         return;
       }
 
@@ -426,7 +506,8 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
       if (!res.ok || !json.ok) throw new Error(json.error || 'Failed to save API key.');
       setKeyDrafts((p) => ({ ...p, [providerId]: '' }));
       if (json.status) mergeServerSnapshot(json.status);
-      showNotice('ok', `${providerId} key saved securely in server vault.`);
+      showNotice('ok', `${providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} key saved securely.`);
+      onCredentialsChanged?.();
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Failed to save API key.');
     } finally {
@@ -440,7 +521,8 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
       if (isAndroid) {
         const ack = removeNativeProviderKey(providerId);
         if (ack.providers) mergeNativeStatuses(ack.providers);
-        showNotice('ok', `${providerId} key removed from Android Keystore.`);
+        showNotice('ok', `${providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} key deleted from Android Keystore.`);
+        onCredentialsChanged?.();
         return;
       }
       const url = connectionManager.resolveApiUrl(`/api/providers/by-provider/${providerId}`);
@@ -448,9 +530,10 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
       const res = await fetch(url, { method: 'DELETE' });
       const json = (await res.json()) as { ok?: boolean; status?: ServerProvidersSnapshot };
       if (json.status) mergeServerSnapshot(json.status);
-      showNotice('ok', `${providerId} key removed.`);
+      showNotice('ok', `${providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} key deleted.`);
+      onCredentialsChanged?.();
     } catch (err) {
-      showNotice('err', err instanceof Error ? err.message : 'Failed to remove key.');
+      showNotice('err', err instanceof Error ? err.message : 'Failed to delete key.');
     } finally {
       setBusyId(null);
     }
@@ -458,13 +541,15 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
 
   const handleTestKey = async (providerId: ProviderId) => {
     setBusyId(`test-${providerId}`);
+    setVerifyingId(providerId);
     const model = selectedModels[providerId];
     try {
       if (isAndroid) {
         const ack = testNativeProviderConnection(providerId, model);
         if (!ack.ok) {
           setBusyId(null);
-          throw new Error(ack.message || 'Could not test provider.');
+          setVerifyingId(null);
+          throw new Error(ack.message || 'Could not verify provider.');
         }
         return;
       }
@@ -478,13 +563,17 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
       const json = (await res.json()) as { ok?: boolean; error?: string; message?: string; status?: ServerProvidersSnapshot };
       if (json.status) mergeServerSnapshot(json.status);
       if (!res.ok || !json.ok) {
-        throw new Error(json.error || 'Connection test failed.');
+        throw new Error(json.error || 'Verification failed.');
       }
-      showNotice('ok', json.message || `${providerId} connected successfully.`);
+      showNotice('ok', json.message || `${providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} verified.`);
+      onCredentialsChanged?.();
     } catch (err) {
-      showNotice('err', err instanceof Error ? err.message : 'Connection test failed.');
+      showNotice('err', err instanceof Error ? err.message : 'Verification failed.');
     } finally {
-      if (!isAndroid) setBusyId(null);
+      if (!isAndroid) {
+        setBusyId(null);
+        setVerifyingId(null);
+      }
     }
   };
 
@@ -496,7 +585,7 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
         showNotice('ok', 'Pasted from clipboard.');
       }
     } catch {
-      showNotice('err', 'Clipboard access denied. Paste manually in the field.');
+      showNotice('err', 'Clipboard access denied. Paste manually.');
     }
   };
 
@@ -512,52 +601,378 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
     });
   };
 
-  const handleAssignRole = async (slot: 'primary' | 'secondary', providerId: ProviderId) => {
-    setRoles((prev) => {
-      const next = { ...prev, [slot]: providerId };
-      try {
-        localStorage.setItem(PREFS_ROLES_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-
+  const syncRoleToServer = async (next: RoutingPrefs) => {
     const url = connectionManager.resolveApiUrl('/api/providers/config');
-    if (url && serverReachable) {
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            slot: slot === 'primary' ? 'primary_brain' : 'secondary_brain',
-            providerId,
-            model: selectedModels[providerId],
-          }),
-        });
-        const json = (await res.json()) as { ok?: boolean; status?: ServerProvidersSnapshot };
-        if (json.status) mergeServerSnapshot(json.status);
-      } catch {
-        // Local role saved even if server offline
-      }
+    if (!url || !serverReachable) return;
+    try {
+      await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slot: 'primary_brain',
+          providerId: next.primary,
+          model: selectedModels[next.primary],
+          enabled: true,
+        }),
+      });
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slot: 'secondary_brain',
+          providerId: next.secondary === 'none' ? (next.primary === 'gemini' ? 'openai' : 'gemini') : next.secondary,
+          model:
+            next.secondary === 'none'
+              ? selectedModels[next.primary === 'gemini' ? 'openai' : 'gemini']
+              : selectedModels[next.secondary],
+          enabled: next.secondary !== 'none',
+          failover: { autoFailoverEnabled: next.autoFailover },
+        }),
+      });
+      const json = (await res.json()) as { status?: ServerProvidersSnapshot };
+      if (json.status) mergeServerSnapshot(json.status);
+    } catch {
+      // Local role saved even when backend is offline
     }
-    showNotice('ok', `${providerId} assigned as ${slot === 'primary' ? 'Primary' : 'Secondary'} Brain.`);
+  };
+
+  const handleSetPrimary = async (providerId: ProviderId) => {
+    const nextSecondary: ProviderId | 'none' =
+      roles.secondary === providerId ? 'none' : roles.secondary;
+    const next: RoutingPrefs = { ...roles, primary: providerId, secondary: nextSecondary };
+    persistRoles(next);
+    await syncRoleToServer(next);
+    onCredentialsChanged?.();
+    showNotice('ok', `${providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} set as Primary Brain.`);
+  };
+
+  const handleSetSecondary = async (providerId: ProviderId | 'none') => {
+    if (providerId !== 'none' && providerId === roles.primary) {
+      showNotice('err', 'Primary and Secondary Brain cannot be the same provider.');
+      return;
+    }
+    const next: RoutingPrefs = { ...roles, secondary: providerId };
+    persistRoles(next);
+    await syncRoleToServer(next);
+    onCredentialsChanged?.();
+    showNotice(
+      'ok',
+      providerId === 'none'
+        ? 'Secondary failover disabled.'
+        : `${providerId === 'gemini' ? 'Google Gemini' : 'OpenAI'} set as Secondary Brain.`
+    );
+  };
+
+  const handleToggleAutoFailover = async () => {
+    const next: RoutingPrefs = { ...roles, autoFailover: !roles.autoFailover };
+    persistRoles(next);
+    await syncRoleToServer(next);
+    showNotice('ok', `Auto failover ${next.autoFailover ? 'enabled' : 'disabled'}.`);
+  };
+
+  const handleLiveVoiceModelChange = (modelId: string) => {
+    const next: RoutingPrefs = { ...roles, liveVoiceModel: modelId };
+    persistRoles(next);
+    showNotice('ok', 'Live voice model preference saved.');
   };
 
   const handleSaveBackendUrl = () => {
     const res = connectionManager.setRemoteBackendUrl(backendDraft);
     if (!res.ok) {
-      showNotice('err', res.error || 'Invalid URL.');
+      showNotice('err', res.error || 'Invalid HTTPS URL.');
       return;
     }
     showNotice('ok', res.url ? `Remote backend set to ${res.url}.` : 'Switched to standalone Android mode.');
     void refreshAll();
   };
 
+  const toggleMicDiagnostic = async () => {
+    if (micTesting) {
+      micStopRef.current?.();
+      micStopRef.current = null;
+      setMicTesting(false);
+      setMicLevel(0);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = new AudioContext();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      setMicTesting(true);
+      let raf = 0;
+      const tick = () => {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.min(1, Math.sqrt(sum / data.length) * 3.5);
+        setMicLevel(rms);
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+      micStopRef.current = () => {
+        cancelAnimationFrame(raf);
+        stream.getTracks().forEach((t) => t.stop());
+        void ctx.close().catch(() => undefined);
+      };
+    } catch {
+      showNotice('err', 'Microphone access denied or busy in another app.');
+    }
+  };
+
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  const geminiState = deriveCredentialState(providerMeta.gemini, {
+    initializing,
+    verifying: verifyingId === 'gemini',
+    online: isOnline,
+  });
+  const openaiState = deriveCredentialState(providerMeta.openai, {
+    initializing,
+    verifying: verifyingId === 'openai',
+    online: isOnline,
+  });
+
+  const voiceSessionStatus = voiceActiveNow
+    ? 'LISTENING'
+    : !providerMeta.gemini.configured
+      ? 'NOT CONFIGURED'
+      : geminiState === 'INVALID CREDENTIAL'
+        ? 'INVALID CREDENTIAL'
+        : geminiState === 'VERIFIED'
+          ? 'READY (IDLE)'
+          : geminiState === 'KEY SAVED'
+            ? 'KEY SAVED (UNVERIFIED)'
+            : geminiState;
+
+  const activeProviderLabel =
+    roles.primary === 'gemini'
+      ? providerMeta.gemini.configured
+        ? 'Google Gemini'
+        : roles.secondary === 'openai' && providerMeta.openai.configured
+          ? 'OpenAI (Backup)'
+          : 'Not configured'
+      : providerMeta.openai.configured
+        ? 'OpenAI'
+        : roles.secondary === 'gemini' && providerMeta.gemini.configured
+          ? 'Google Gemini (Backup)'
+          : 'Not configured';
+
   const subsystemList = Object.values(connSnap.subsystems);
 
+  const renderProviderSection = (def: ProviderCardDef) => {
+    const meta = providerMeta[def.id];
+    const credState = def.id === 'gemini' ? geminiState : openaiState;
+    const isPrimary = roles.primary === def.id;
+    const isSecondary = roles.secondary === def.id;
+    const visible = showKey[def.id];
+    const inputRef = def.id === 'gemini' ? geminiInputRef : openaiInputRef;
+
+    return (
+      <section
+        key={def.id}
+        className={`${MOSHI_GLASS_PANEL} p-5 space-y-4 ${
+          isPrimary || isSecondary ? 'border-[rgba(var(--moshi-accent-rgb),0.45)]' : ''
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--moshi-divider)] pb-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-xs font-bold font-mono text-white shrink-0"
+              style={{ backgroundColor: `${def.accent}33`, border: `1px solid ${def.accent}88` }}
+            >
+              {def.short}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xs font-mono tracking-[0.18em] uppercase text-[var(--moshi-accent)]">
+                  {def.sectionNum} · {def.name}
+                </h2>
+                {isPrimary && (
+                  <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[rgba(var(--moshi-accent-rgb),0.18)] text-[var(--moshi-accent)]">
+                    PRIMARY
+                  </span>
+                )}
+                {isSecondary && (
+                  <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                    SECONDARY
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-[var(--moshi-muted)] mt-0.5 leading-snug">{def.tagline}</p>
+            </div>
+          </div>
+          <span className={`text-[9px] font-mono uppercase px-2 py-1 rounded border shrink-0 ${statusPillClass(credState)}`}>
+            {credState}
+          </span>
+        </div>
+
+        {/* Secure API key input */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[10px] font-mono text-[var(--moshi-muted)]">
+            <span>
+              {meta.configured
+                ? `Saved credential: ${meta.maskedKey || 'Encrypted'} (${meta.source})`
+                : 'No credential saved'}
+            </span>
+            <span>
+              {meta.lastLatencyMs !== null ? `${meta.lastLatencyMs}ms` : '—'}
+              {meta.lastVerifiedAt ? ` · Verified ${new Date(meta.lastVerifiedAt).toLocaleString()}` : ''}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={inputRef}
+              type={visible ? 'text' : 'password'}
+              autoComplete="off"
+              value={keyDrafts[def.id]}
+              onChange={(e) => setKeyDrafts((p) => ({ ...p, [def.id]: e.target.value }))}
+              placeholder={meta.maskedKey ? `Saved ${meta.maskedKey} — enter new key to replace` : def.placeholder}
+              aria-label={`${def.name} API key`}
+              className="moshi-glass-input flex-1 min-w-0 min-h-[40px] px-3 rounded-xl text-xs font-mono text-[var(--moshi-text)]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowKey((p) => ({ ...p, [def.id]: !p[def.id] }))}
+              aria-label={visible ? `Hide ${def.name} key` : `Show ${def.name} key`}
+              className={`${MOSHI_GLASS_SUBTLE} w-10 h-10 rounded-xl flex items-center justify-center text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] cursor-pointer shrink-0`}
+            >
+              {visible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePaste(def.id)}
+              aria-label={`Paste ${def.name} key`}
+              className={`${MOSHI_GLASS_SUBTLE} w-10 h-10 rounded-xl flex items-center justify-center text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] cursor-pointer shrink-0`}
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Model selections */}
+        <div className={`grid grid-cols-1 ${def.supportsLiveVoice ? 'sm:grid-cols-2' : ''} gap-2.5`}>
+          <label className="space-y-1">
+            <span className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--moshi-muted)]">
+              <KeyRound className="w-3 h-3" />
+              <span>Reasoning Model</span>
+            </span>
+            <select
+              value={selectedModels[def.id]}
+              onChange={(e) => handleModelChange(def.id, e.target.value)}
+              aria-label={`${def.name} reasoning model`}
+              className="moshi-glass-input w-full min-h-[38px] px-2.5 rounded-lg text-[11px] font-mono text-[var(--moshi-text)]"
+            >
+              {def.models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {def.supportsLiveVoice && (
+            <label className="space-y-1">
+              <span className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--moshi-muted)]">
+                <Volume2 className="w-3 h-3" />
+                <span>Live Voice Model</span>
+              </span>
+              <select
+                value={roles.liveVoiceModel}
+                onChange={(e) => handleLiveVoiceModelChange(e.target.value)}
+                aria-label="Gemini Live voice model"
+                className="moshi-glass-input w-full min-h-[38px] px-2.5 rounded-lg text-[11px] font-mono text-[var(--moshi-text)]"
+              >
+                {LIVE_VOICE_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        {meta.lastError && (
+          <p className="text-[11px] font-mono text-red-400 bg-red-500/10 border border-red-500/25 rounded-lg px-3 py-2 leading-snug">
+            {meta.lastError}
+          </p>
+        )}
+
+        {/* Controls: Save, Test, Replace, Delete, Set Primary, Set Secondary */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--moshi-divider)]">
+          <button
+            type="button"
+            disabled={busyId === `save-${def.id}`}
+            onClick={() => void handleSaveKey(def.id)}
+            className="moshi-primary-cta min-h-[36px] px-3.5 rounded-lg text-[10px] font-mono font-bold uppercase cursor-pointer"
+          >
+            {busyId === `save-${def.id}` ? 'Saving…' : 'Save'}
+          </button>
+          <button
+            type="button"
+            disabled={busyId === `test-${def.id}` || !meta.configured}
+            onClick={() => void handleTestKey(def.id)}
+            className="moshi-glass-accent min-h-[36px] px-3.5 rounded-lg text-[10px] font-mono uppercase disabled:opacity-40 cursor-pointer"
+          >
+            {busyId === `test-${def.id}` ? 'Verifying…' : 'Test'}
+          </button>
+          <button
+            type="button"
+            disabled={!meta.configured}
+            onClick={() => inputRef.current?.focus()}
+            className={`${MOSHI_GLASS_SUBTLE} min-h-[36px] px-3 rounded-lg text-[10px] font-mono uppercase text-[var(--moshi-text-soft)] disabled:opacity-40 cursor-pointer`}
+          >
+            Replace
+          </button>
+          <button
+            type="button"
+            disabled={busyId === `rm-${def.id}` || !meta.configured}
+            onClick={() => void handleRemoveKey(def.id)}
+            className={`${MOSHI_GLASS_SUBTLE} min-h-[36px] px-2.5 rounded-lg text-[#DC2626] disabled:opacity-40 cursor-pointer inline-flex items-center gap-1 text-[10px] font-mono uppercase`}
+            aria-label={`Delete ${def.name} key`}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Delete</span>
+          </button>
+
+          <div className="flex-1" />
+
+          <button
+            type="button"
+            onClick={() => void handleSetPrimary(def.id)}
+            className={`min-h-[32px] px-2.5 rounded-lg text-[9px] font-mono uppercase cursor-pointer ${
+              isPrimary
+                ? 'bg-[rgba(var(--moshi-accent-rgb),0.22)] text-[var(--moshi-accent)] border border-[rgba(var(--moshi-accent-rgb),0.5)]'
+                : `${MOSHI_GLASS_SUBTLE} text-[var(--moshi-muted)] hover:text-[var(--moshi-text)]`
+            }`}
+          >
+            Set Primary
+          </button>
+          <button
+            type="button"
+            disabled={isPrimary}
+            onClick={() => void handleSetSecondary(isSecondary ? 'none' : def.id)}
+            className={`min-h-[32px] px-2.5 rounded-lg text-[9px] font-mono uppercase cursor-pointer disabled:opacity-35 ${
+              isSecondary
+                ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-400/50'
+                : `${MOSHI_GLASS_SUBTLE} text-[var(--moshi-muted)] hover:text-[var(--moshi-text)]`
+            }`}
+          >
+            {isSecondary ? 'Secondary On' : 'Set Secondary'}
+          </button>
+        </div>
+      </section>
+    );
+  };
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-24">
       {/* Header */}
       <div className="moshi-glass-chrome rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
@@ -575,10 +990,10 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
             className="text-lg tracking-[0.06em] text-[var(--moshi-text)]"
             style={{ fontFamily: 'var(--font-brand)' }}
           >
-            AI Engine &amp; API Key Management
+            AI Engine &amp; Routing
           </h1>
           <p className="text-xs text-[var(--moshi-muted)]">
-            Default routing: Groq (Primary Brain) → OpenRouter (Backup Brain) · Gemini Live (Primary Voice) → {isAndroid ? 'Android TTS' : 'Browser Speech'} (Backup Voice)
+            Two active providers only: Google Gemini &amp; OpenAI. Gemini Live powers voice exclusively using the single Gemini credential.
           </p>
         </div>
         <button
@@ -591,23 +1006,6 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
         </button>
       </div>
 
-      {/* Offline / Standalone Banner — never hides key management */}
-      {serverReachable === false && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 flex items-start gap-3 text-xs text-amber-100">
-          <ServerOff className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-semibold">
-              {isAndroid ? 'Standalone Android Mode Active' : 'Remote Backend Unavailable'}
-            </p>
-            <p className="text-[11px] text-amber-200/90 leading-relaxed">
-              {isAndroid
-                ? 'Keys below are encrypted locally inside Android Keystore and sent directly over HTTPS. A separate server is optional.'
-                : 'Could not reach the backend API right now. All provider cards remain accessible below.'}
-            </p>
-          </div>
-        </div>
-      )}
-
       {notice && (
         <div
           className={`px-4 py-3 rounded-xl text-xs border flex items-center gap-2 ${
@@ -619,287 +1017,184 @@ export const AiEngineManagementPage: React.FC<AiEngineManagementPageProps> = ({
         </div>
       )}
 
-      {/* Active Failover Priority Strip */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className={`${MOSHI_GLASS_PANEL} p-4 space-y-1`}>
-          <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--moshi-muted)]">
-            <Zap className="w-3.5 h-3.5 text-[var(--moshi-accent)]" />
-            <span>Primary Brain (Priority #1)</span>
-          </div>
-          <p className="text-sm font-bold text-[var(--moshi-text)]">
-            {PROVIDER_DEFS.find((d) => d.id === roles.primary)?.name}
-          </p>
-          <p className="text-[11px] font-mono text-[var(--moshi-muted)] truncate">{selectedModels[roles.primary]}</p>
-        </div>
+      {/* Sections 01 & 02 */}
+      {PROVIDER_DEFS.map(renderProviderSection)}
 
-        <div className={`${MOSHI_GLASS_PANEL} p-4 space-y-1`}>
-          <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--moshi-muted)]">
-            <Sparkles className="w-3.5 h-3.5 text-[var(--moshi-accent)]" />
-            <span>Secondary Brain (Priority #2)</span>
-          </div>
-          <p className="text-sm font-bold text-[var(--moshi-text)]">
-            {PROVIDER_DEFS.find((d) => d.id === roles.secondary)?.name}
-          </p>
-          <p className="text-[11px] font-mono text-[var(--moshi-muted)] truncate">{selectedModels[roles.secondary]}</p>
-        </div>
-
-        <div className={`${MOSHI_GLASS_PANEL} p-4 space-y-1`}>
-          <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--moshi-muted)]">
-            <Volume2 className="w-3.5 h-3.5 text-[var(--moshi-accent)]" />
-            <span>Voice Pipeline</span>
-          </div>
-          <p className="text-sm font-bold text-[var(--moshi-text)]">Google Gemini Live</p>
-          <p className="text-[11px] font-mono text-[var(--moshi-muted)]">
-            Backup: {isAndroid ? 'Android TTS' : 'Browser Speech'} ({roles.backupVoice ? 'ON' : 'OFF'})
-          </p>
-        </div>
-      </div>
-
-      {/* 10 Separate Subsystem Status Indicators */}
-      <section className={`${MOSHI_GLASS_PANEL} p-5 space-y-3`}>
+      {/* Section 03 — AI Routing */}
+      <section className={`${MOSHI_GLASS_PANEL} p-5 space-y-4`}>
         <div className="flex items-center gap-2 border-b border-[var(--moshi-divider)] pb-2.5">
-          <Wifi className="w-4 h-4 text-[var(--moshi-accent)]" />
-          <h2 className="text-xs font-mono uppercase tracking-[0.18em] text-[var(--moshi-accent)]">
-            System &amp; Connection Diagnostics (10 Independent Subsystems)
+          <Zap className="w-4 h-4 text-[var(--moshi-accent)]" />
+          <h2 className="text-xs font-mono tracking-[0.18em] uppercase text-[var(--moshi-accent)]">
+            03 · AI Routing &amp; Diagnostics
           </h2>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-          {subsystemList.map((s) => (
-            <div key={s.key} className={`${MOSHI_GLASS_SUBTLE} rounded-xl p-3 space-y-1`}>
-              <p className="text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--moshi-muted)] truncate">
-                {s.label}
-              </p>
-              <span className={`inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border ${statusPillClass(s.status)}`}>
-                {s.status}
-              </span>
-              <p className="text-[10px] text-[var(--moshi-text-soft)] line-clamp-2 leading-snug">{s.detail}</p>
-            </div>
-          ))}
-        </div>
-      </section>
 
-      {/* Independent Provider Cards (All 8 Providers Always Accessible) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-xs font-mono uppercase tracking-[0.18em] text-[var(--moshi-accent)]">
-            Provider API Keys (Independent · Unused Keys Not Required)
-          </h2>
-          <span className="text-[10px] font-mono uppercase text-[var(--moshi-muted)]">
-            Storage: {vaultPersistence === 'android_keystore' ? 'Android Keystore AES-GCM' : vaultPersistence === 'encrypted_file' ? 'Encrypted Vault' : 'Session Vault'}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="space-y-1.5">
+            <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--moshi-muted)]">
+              Primary Brain
+            </span>
+            <select
+              value={roles.primary}
+              onChange={(e) => void handleSetPrimary(e.target.value as ProviderId)}
+              aria-label="Primary Brain"
+              className="moshi-glass-input w-full min-h-[40px] px-3 rounded-xl text-xs font-mono text-[var(--moshi-text)]"
+            >
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">OpenAI</option>
+            </select>
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--moshi-muted)]">
+              Secondary Brain (Failover Backup)
+            </span>
+            <select
+              value={roles.secondary}
+              onChange={(e) => void handleSetSecondary(e.target.value as ProviderId | 'none')}
+              aria-label="Secondary Brain"
+              className="moshi-glass-input w-full min-h-[40px] px-3 rounded-xl text-xs font-mono text-[var(--moshi-text)]"
+            >
+              <option value="none">Disabled (No Backup)</option>
+              <option value="gemini" disabled={roles.primary === 'gemini'}>
+                Google Gemini {roles.primary === 'gemini' ? '(Primary)' : ''}
+              </option>
+              <option value="openai" disabled={roles.primary === 'openai'}>
+                OpenAI {roles.primary === 'openai' ? '(Primary)' : ''}
+              </option>
+            </select>
+          </label>
+        </div>
+
+        {/* Auto Failover Toggle */}
+        <button
+          type="button"
+          onClick={() => void handleToggleAutoFailover()}
+          className={`${MOSHI_GLASS_SUBTLE} w-full min-h-[44px] px-3.5 rounded-xl flex items-center justify-between text-xs cursor-pointer`}
+        >
+          <span className="text-[var(--moshi-text-soft)]">Automatic Failover (Primary → Secondary on outages/429)</span>
+          <span className={`font-mono text-[10px] uppercase px-2 py-0.5 rounded border ${roles.autoFailover ? statusPillClass('VERIFIED') : statusPillClass('NOT CONFIGURED')}`}>
+            {roles.autoFailover ? 'ON' : 'OFF'}
           </span>
-        </div>
+        </button>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          {PROVIDER_DEFS.map((def) => {
-            const meta = providerMeta[def.id] || emptyMeta();
-            const isPrimary = roles.primary === def.id;
-            const isSecondary = roles.secondary === def.id;
-            const visible = Boolean(showKey[def.id]);
-            const statusText = meta.lastError
-              ? 'INVALID KEY'
-              : meta.lastVerifiedAt
-                ? 'CONNECTED'
-                : meta.configured
-                  ? 'READY'
-                  : 'NOT CONFIGURED';
+        {/* Live Status Strip */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div className={`${MOSHI_GLASS_SUBTLE} rounded-xl p-3.5 space-y-1`}>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-[var(--moshi-muted)]">
+              <Sparkles className="w-3 h-3 text-[var(--moshi-accent)]" />
+              <span>Current Active Provider</span>
+            </div>
+            <p className="text-sm font-bold text-[var(--moshi-text)]">{activeProviderLabel}</p>
+            <p className="text-[10px] font-mono text-[var(--moshi-muted)]">
+              Storage: {vaultPersistence === 'android_keystore' ? 'Android Keystore AES-GCM' : vaultPersistence === 'encrypted_file' ? 'Encrypted Vault' : 'Session Vault'}
+            </p>
+          </div>
 
-            return (
-              <div
-                key={def.id}
-                className={`${MOSHI_GLASS_PANEL} p-4 space-y-3 ${
-                  isPrimary || isSecondary ? 'border-[rgba(var(--moshi-accent-rgb),0.5)]' : ''
-                }`}
+          <div className={`${MOSHI_GLASS_SUBTLE} rounded-xl p-3.5 space-y-1`}>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-[var(--moshi-muted)]">
+              <Volume2 className="w-3 h-3 text-[var(--moshi-accent)]" />
+              <span>Voice Engine Status</span>
+            </div>
+            <span className={`inline-block text-[10px] font-mono uppercase px-2 py-0.5 rounded border ${statusPillClass(voiceSessionStatus)}`}>
+              {voiceSessionStatus}
+            </span>
+            <p className="text-[10px] text-[var(--moshi-muted)] leading-snug">
+              {!providerMeta.gemini.configured && providerMeta.openai.configured
+                ? 'OpenAI text works, but Gemini key is required for Live voice.'
+                : 'Gemini Live credential verification is tracked separately from active sessions.'}
+            </p>
+          </div>
+
+          <div className={`${MOSHI_GLASS_SUBTLE} rounded-xl p-3.5 space-y-1.5`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-[var(--moshi-muted)]">
+                <Mic className="w-3 h-3 text-[var(--moshi-accent)]" />
+                <span>Mic Level Meter</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void toggleMicDiagnostic()}
+                className="text-[9px] font-mono uppercase text-[var(--moshi-accent)] hover:underline cursor-pointer"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold font-mono text-white shrink-0"
-                      style={{ backgroundColor: `${def.accent}33`, border: `1px solid ${def.accent}88` }}
-                    >
-                      {def.short}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-sm font-bold text-[var(--moshi-text)]">{def.name}</h3>
-                        {isPrimary && (
-                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[rgba(var(--moshi-accent-rgb),0.18)] text-[var(--moshi-accent)]">
-                            PRIMARY
-                          </span>
-                        )}
-                        {isSecondary && (
-                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
-                            BACKUP
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[var(--moshi-muted)] leading-snug">{def.tagline}</p>
-                    </div>
-                  </div>
-                  <span className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border shrink-0 ${statusPillClass(statusText)}`}>
-                    {statusText}
-                  </span>
-                </div>
+                {micTesting ? 'Stop' : 'Test Mic'}
+              </button>
+            </div>
+            <div className="h-2.5 w-full rounded-full bg-black/35 overflow-hidden">
+              <div
+                className="h-full bg-[var(--moshi-accent)] transition-[width] duration-75"
+                style={{ width: `${Math.round(micLevel * 100)}%` }}
+              />
+            </div>
+            <p className="text-[10px] font-mono text-[var(--moshi-muted)] tabular-nums">
+              {micTesting ? `Input level: ${Math.round(micLevel * 100)}%` : 'Tap Test Mic to inspect input gain'}
+            </p>
+          </div>
+        </div>
 
-                {/* Masked Input + Show/Hide + Paste */}
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type={visible ? 'text' : 'password'}
-                    autoComplete="off"
-                    value={keyDrafts[def.id] || ''}
-                    onChange={(e) => setKeyDrafts((p) => ({ ...p, [def.id]: e.target.value }))}
-                    placeholder={meta.maskedKey ? `Saved ${meta.maskedKey} — enter to replace` : def.placeholder}
-                    aria-label={`${def.name} API key`}
-                    className="moshi-glass-input flex-1 min-w-0 min-h-[38px] px-3 rounded-xl text-xs font-mono text-[var(--moshi-text)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((p) => ({ ...p, [def.id]: !p[def.id] }))}
-                    aria-label={visible ? `Hide ${def.name} key` : `Show ${def.name} key`}
-                    className={`${MOSHI_GLASS_SUBTLE} w-9 h-9 rounded-xl flex items-center justify-center text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] cursor-pointer shrink-0`}
-                  >
-                    {visible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handlePaste(def.id)}
-                    aria-label={`Paste ${def.name} key`}
-                    className={`${MOSHI_GLASS_SUBTLE} w-9 h-9 rounded-xl flex items-center justify-center text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] cursor-pointer shrink-0`}
-                  >
-                    <ClipboardPaste className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {/* Model Selector */}
-                <div className="flex items-center gap-2">
-                  <KeyRound className="w-3.5 h-3.5 text-[var(--moshi-muted)] shrink-0" />
-                  <select
-                    value={selectedModels[def.id]}
-                    onChange={(e) => handleModelChange(def.id, e.target.value)}
-                    aria-label={`${def.name} model`}
-                    className="moshi-glass-input flex-1 min-h-[34px] px-2.5 rounded-lg text-[11px] font-mono text-[var(--moshi-text)]"
-                  >
-                    {def.models.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Metadata row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-[var(--moshi-muted)]">
-                  <span>
-                    {meta.configured
-                      ? `Key: ${meta.maskedKey || 'Stored'} (${meta.source})`
-                      : 'Not configured'}
-                  </span>
-                  <span>
-                    {meta.lastLatencyMs !== null ? `${meta.lastLatencyMs}ms` : '—'}
-                    {meta.lastVerifiedAt ? ` · Verified ${new Date(meta.lastVerifiedAt).toLocaleTimeString()}` : ''}
-                  </span>
-                </div>
-
-                {meta.lastError && (
-                  <p className="text-[10px] font-mono text-red-400 bg-red-500/10 border border-red-500/25 rounded-lg px-2.5 py-1.5 leading-snug">
-                    {meta.lastError}
-                  </p>
-                )}
-
-                {/* Actions */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--moshi-divider)]">
-                  <button
-                    type="button"
-                    disabled={busyId === `save-${def.id}`}
-                    onClick={() => void handleSaveKey(def.id)}
-                    className="moshi-primary-cta min-h-[34px] px-3 rounded-lg text-[10px] font-mono font-bold uppercase cursor-pointer"
-                  >
-                    {busyId === `save-${def.id}` ? 'Saving…' : 'Save'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === `test-${def.id}` || !meta.configured}
-                    onClick={() => void handleTestKey(def.id)}
-                    className="moshi-glass-accent min-h-[34px] px-3 rounded-lg text-[10px] font-mono uppercase disabled:opacity-40 cursor-pointer"
-                  >
-                    {busyId === `test-${def.id}` ? 'Testing…' : 'Test'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === `rm-${def.id}` || !meta.configured}
-                    onClick={() => void handleRemoveKey(def.id)}
-                    className={`${MOSHI_GLASS_SUBTLE} min-h-[34px] px-2.5 rounded-lg text-[#DC2626] disabled:opacity-40 cursor-pointer`}
-                    aria-label={`Remove ${def.name} key`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                  <div className="flex-1" />
-                  {def.id !== 'gemini' || true ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void handleAssignRole('primary', def.id)}
-                        className={`min-h-[30px] px-2 rounded-lg text-[9px] font-mono uppercase cursor-pointer ${
-                          isPrimary
-                            ? 'bg-[rgba(var(--moshi-accent-rgb),0.22)] text-[var(--moshi-accent)] border border-[rgba(var(--moshi-accent-rgb),0.5)]'
-                            : `${MOSHI_GLASS_SUBTLE} text-[var(--moshi-muted)] hover:text-[var(--moshi-text)]`
-                        }`}
-                      >
-                        Primary
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleAssignRole('secondary', def.id)}
-                        className={`min-h-[30px] px-2 rounded-lg text-[9px] font-mono uppercase cursor-pointer ${
-                          isSecondary
-                            ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-400/50'
-                            : `${MOSHI_GLASS_SUBTLE} text-[var(--moshi-muted)] hover:text-[var(--moshi-text)]`
-                        }`}
-                      >
-                        Backup
-                      </button>
-                    </>
-                  ) : null}
-                </div>
+        {/* Connection Diagnostics Grid */}
+        <div className="space-y-2 pt-2 border-t border-[var(--moshi-divider)]">
+          <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--moshi-muted)]">
+            <Wifi className="w-3.5 h-3.5 text-[var(--moshi-accent)]" />
+            <span>Connection Diagnostics</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+            {subsystemList.map((s) => (
+              <div key={s.key} className={`${MOSHI_GLASS_SUBTLE} rounded-xl p-2.5 space-y-1`}>
+                <p className="text-[9px] font-mono uppercase tracking-[0.1em] text-[var(--moshi-muted)] truncate">
+                  {s.label}
+                </p>
+                <span className={`inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border ${statusPillClass(s.status)}`}>
+                  {s.status}
+                </span>
+                <p className="text-[10px] text-[var(--moshi-text-soft)] line-clamp-2 leading-snug">{s.detail}</p>
               </div>
-            );
-          })}
+            ))}
+          </div>
+        </div>
+
+        {/* Mode A vs Mode B — Optional Remote Backend */}
+        <div className="space-y-2 pt-2 border-t border-[var(--moshi-divider)]">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--moshi-muted)]">
+              <Globe className="w-3.5 h-3.5 text-[var(--moshi-accent)]" />
+              <span>Optional Remote Backend (Mode B)</span>
+            </span>
+            <span className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border ${statusPillClass(isAndroid && !connectionManager.getRemoteBackendUrl() ? 'STANDALONE MODE' : serverReachable ? 'CONNECTED' : 'SERVER UNAVAILABLE')}`}>
+              {isAndroid && !connectionManager.getRemoteBackendUrl()
+                ? 'STANDALONE MODE'
+                : serverReachable
+                  ? 'REMOTE CONNECTED'
+                  : 'BACKEND UNREACHABLE'}
+            </span>
+          </div>
+          <p className="text-[11px] text-[var(--moshi-muted)] leading-relaxed">
+            Leave empty for standalone Android execution (direct HTTPS from Android Keystore). Only enter an HTTPS backend URL if you host your own Aveylo server.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              value={backendDraft}
+              onChange={(e) => setBackendDraft(e.target.value)}
+              placeholder="https://your-aveylo-server.example.com"
+              className="moshi-glass-input flex-1 min-h-[40px] px-3 rounded-xl text-xs font-mono text-[var(--moshi-text)]"
+            />
+            <button
+              type="button"
+              onClick={handleSaveBackendUrl}
+              className="moshi-glass-accent min-h-[40px] px-4 rounded-xl text-[11px] font-mono uppercase cursor-pointer whitespace-nowrap"
+            >
+              Save URL
+            </button>
+          </div>
         </div>
       </section>
 
-      {/* Optional Remote Backend URL (for Android APK connecting to self-hosted Express server) */}
-      <section className={`${MOSHI_GLASS_PANEL} p-5 space-y-3`}>
-        <div className="flex items-center gap-2 border-b border-[var(--moshi-divider)] pb-2.5">
-          <Globe className="w-4 h-4 text-[var(--moshi-accent)]" />
-          <h2 className="text-xs font-mono uppercase tracking-[0.18em] text-[var(--moshi-accent)]">
-            Optional Remote Backend Server
-          </h2>
-        </div>
-        <p className="text-[11px] text-[var(--moshi-muted)] leading-relaxed">
-          Leave empty for standalone Android execution (keys stored in Android Keystore and called directly over HTTPS). Enter your own HTTPS backend URL if you host Aveylo server remotely.
-        </p>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="url"
-            value={backendDraft}
-            onChange={(e) => setBackendDraft(e.target.value)}
-            placeholder="https://your-aveylo-server.example.com"
-            className="moshi-glass-input flex-1 min-h-[40px] px-3 rounded-xl text-xs font-mono text-[var(--moshi-text)]"
-          />
-          <button
-            type="button"
-            onClick={handleSaveBackendUrl}
-            className="moshi-glass-accent min-h-[40px] px-4 rounded-xl text-[11px] font-mono uppercase cursor-pointer whitespace-nowrap"
-          >
-            Save URL
-          </button>
-        </div>
-      </section>
-
-      {/* Security Guarantee */}
+      {/* Security Notice */}
       <div className={`${MOSHI_GLASS_SUBTLE} p-4 rounded-xl flex items-start gap-2.5 text-[11px] text-[var(--moshi-muted)] leading-relaxed`}>
         <ShieldCheck className="w-4 h-4 text-[var(--moshi-accent)] shrink-0 mt-0.5" />
         <p>
-          API keys are encrypted in Android Keystore (APK) or the server AES-256-GCM vault (Web). Keys are never hardcoded, never bundled inside APK assets, never written to logs, and never returned in plaintext to JavaScript.
+          API keys are encrypted in Android Keystore (APK) or the server AES-256-GCM vault (Web). Keys are never hardcoded, never logged, and never exposed in plaintext to JavaScript. Legacy credentials from earlier versions are preserved on disk and never automatically deleted.
         </p>
       </div>
     </div>

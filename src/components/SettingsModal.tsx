@@ -5,7 +5,6 @@ import {
   ChevronUp,
   Download,
   Info,
-  KeyRound,
   PhoneIncoming,
   Play,
   Plus,
@@ -20,9 +19,6 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  checkNativeConnection,
-  clearNativeApiKey,
-  configureNativeApiKey,
   getNativeBridgeState,
   isAndroidNativeHost,
   openNativeAccessibilitySettings,
@@ -70,6 +66,7 @@ import {
 } from '../utils/hologramSettings';
 import type { TypographySettings } from '../utils/typographySettings';
 import { AiEngineManagementPage } from './settings/AiEngineManagementPage';
+import { connectionManager } from '../services/connectionManager';
 import type { FavoritePreset } from '../customization/CustomizationTypes';
 
 interface SettingsModalProps {
@@ -105,6 +102,7 @@ interface SettingsModalProps {
   onApplyPreset?: (id: string) => void;
   onDeletePreset?: (id: string) => void;
   openAiEngineInitially?: boolean;
+  onCredentialsChanged?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -140,6 +138,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onApplyPreset,
   onDeletePreset,
   openAiEngineInitially = false,
+  onCredentialsChanged,
 }) => {
   const [showAiEnginePage, setShowAiEnginePage] = useState(openAiEngineInitially);
   const [showPrivateEmail, setShowPrivateEmail] = useState(false);
@@ -176,23 +175,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [nativeState, setNativeState] = useState<MoshiNativeState | null>(() =>
     androidHost ? getNativeBridgeState() : null
   );
-  const [nativeKeyInput, setNativeKeyInput] = useState('');
-  const [nativeKeyNotice, setNativeKeyNotice] = useState('');
 
   useEffect(() => {
     if (!androidHost) return;
     const refresh = () => setNativeState(getNativeBridgeState());
-    const unsubCred = subscribeNativeEvent<{
-      ok?: boolean;
-      isVerified?: boolean;
-      message?: string;
-    }>('onCredentialState', (payload) => {
+    const unsubCred = subscribeNativeEvent('onCredentialState', () => {
       refresh();
-      if (payload.ok && payload.isVerified) {
-        setNativeKeyNotice('Key verified and ready.');
-      } else if (payload.ok === false) {
-        setNativeKeyNotice(payload.message || 'Key verification failed.');
-      }
+      onCredentialsChanged?.();
     });
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
@@ -201,7 +190,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [androidHost]);
+  }, [androidHost, onCredentialsChanged]);
 
   useEffect(() => {
     setUserName(settings.userName);
@@ -299,18 +288,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (showAiEnginePage) {
     return (
-      <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-24 md:py-7">
+      <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-32 md:py-7">
         <AiEngineManagementPage
           onBack={() => setShowAiEnginePage(false)}
           defaultVoice={voice}
           defaultLanguage={preferredLanguage}
+          onCredentialsChanged={() => {
+            if (androidHost) setNativeState(getNativeBridgeState());
+            onCredentialsChanged?.();
+          }}
         />
       </div>
     );
   }
 
   return (
-    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-24 md:py-7">
+    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-32 md:py-7">
       <header className="moshi-glass-chrome rounded-2xl mb-6 p-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[10px] tracking-[0.22em] text-[var(--moshi-accent)] uppercase">
@@ -362,7 +355,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               AI Engine &amp; API Management
             </p>
             <p className="text-xs text-[var(--moshi-text-soft)] mt-0.5 truncate">
-              Gemini Voice · Grok Primary Brain · Secondary Backup · Custom HTTPS Provider · Smart Failover
+              01 Google Gemini (Voice &amp; Reasoning) · 02 OpenAI (Text Reasoning) · 03 AI Routing &amp; Failover
             </p>
           </div>
         </div>
@@ -820,13 +813,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className={`${MOSHI_GLASS_SUBTLE} w-full min-h-[44px] px-3.5 flex items-center justify-between text-xs`}>
               <span className="text-[var(--moshi-text-soft)]">Server &amp; Uplink</span>
               <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--moshi-accent)]">
-                {!isOnline
-                  ? 'OFFLINE'
-                  : hasApiKey
-                    ? 'CONNECTED'
-                    : hasApiKey === false
-                      ? 'KEY MISSING'
-                      : 'CHECKING'}
+                {(() => {
+                  if (!isOnline) return 'OFFLINE';
+                  const snap = connectionManager.getSnapshot();
+                  if (snap.mode === 'android_standalone') return 'STANDALONE MODE';
+                  const rb = snap.subsystems.remoteBackend.status;
+                  if (rb === 'CONNECTED' || rb === 'READY') return 'REMOTE CONNECTED';
+                  if (rb === 'SERVER UNAVAILABLE' || rb === 'CONNECTION ERROR') return 'BACKEND UNREACHABLE';
+                  if (rb === 'INITIALIZING' || rb === 'CONNECTING') return 'INITIALIZING';
+                  return hasApiKey === null ? 'INITIALIZING' : hasApiKey ? 'CONNECTED' : 'STANDALONE MODE';
+                })()}
               </span>
             </div>
 
@@ -944,63 +940,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </p>
               )}
 
-            <div className="space-y-2 pt-2 border-t border-[var(--moshi-divider)]">
-              <div className="flex items-center gap-2 text-xs text-[var(--moshi-text-soft)]">
-                <KeyRound className="w-3.5 h-3.5 text-[var(--moshi-accent)]" />
-                <span>Gemini API Key (Android Keystore encrypted)</span>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--moshi-divider)]">
+              <div className="min-w-0">
+                <p className="text-xs text-[var(--moshi-text-soft)]">
+                  Gemini &amp; OpenAI credentials are encrypted in Android Keystore
+                </p>
+                <p className="text-[11px] text-[var(--moshi-muted)] mt-0.5">
+                  Manage keys, model selection, and routing from one unified console (Section 01–03).
+                </p>
               </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={nativeKeyInput}
-                  onChange={(e) => setNativeKeyInput(e.target.value)}
-                  placeholder="Paste Gemini API key"
-                  className="moshi-glass-input flex-1 min-h-[42px] px-3.5 rounded-xl text-sm text-[var(--moshi-text)] placeholder:text-[var(--moshi-subtle)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const key = nativeKeyInput.trim();
-                    if (!key) return;
-                    const ack = configureNativeApiKey(key);
-                    setNativeKeyInput('');
-                    setNativeKeyNotice(
-                      ack.ok ? 'Saved to Keystore — verifying...' : ack.message || 'Failed.'
-                    );
-                    setNativeState(getNativeBridgeState());
-                  }}
-                  className="moshi-primary-cta min-h-[42px] px-4 rounded-xl text-[11px] font-mono font-bold uppercase tracking-[0.14em] hover:brightness-110 cursor-pointer whitespace-nowrap"
-                >
-                  Save Key
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ack = checkNativeConnection();
-                    setNativeKeyNotice(
-                      ack.ok ? 'Checking connection...' : ack.message || 'No saved key.'
-                    );
-                  }}
-                  className={`${MOSHI_GLASS_SUBTLE} min-h-[42px] px-3.5 text-[11px] font-mono uppercase text-[var(--moshi-text-soft)] hover:border-[rgba(var(--moshi-accent-rgb),0.5)] cursor-pointer whitespace-nowrap`}
-                >
-                  Verify
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearNativeApiKey();
-                    setNativeKeyNotice('Key cleared from Android Keystore.');
-                    setNativeState(getNativeBridgeState());
-                  }}
-                  className={`${MOSHI_GLASS_SUBTLE} min-h-[42px] px-3.5 text-[11px] font-mono uppercase text-[#DC2626] hover:border-[#DC2626] cursor-pointer whitespace-nowrap`}
-                >
-                  Clear
-                </button>
-              </div>
-              {nativeKeyNotice && (
-                <p className="text-[11px] text-[var(--moshi-accent)]">{nativeKeyNotice}</p>
-              )}
+              <button
+                type="button"
+                onClick={() => setShowAiEnginePage(true)}
+                className="moshi-glass-accent min-h-[40px] px-4 rounded-xl text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--moshi-text)] hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Open AI Engine →
+              </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-[var(--moshi-divider)]">

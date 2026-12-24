@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { redactSecrets } from './credentialVault';
-import { sanitizeCustomHeaders, validateCustomEndpointUrl } from './urlSecurity';
+import { sanitizeCustomHeaders } from './urlSecurity';
 import {
   PROVIDER_MAP,
   type BrainRequest,
@@ -321,23 +321,7 @@ function createTimeoutController(timeoutMs: number, externalSignal?: AbortSignal
   };
 }
 
-async function resolveBaseUrl(providerId: ProviderId, customEndpoint?: CustomEndpointConfig): Promise<string> {
-  if (providerId === 'custom_openai_compat') {
-    const raw = customEndpoint?.baseUrl ?? '';
-    const check = await validateCustomEndpointUrl(raw);
-    if (!check.valid || !check.normalizedUrl) {
-      throw makeAdapterError({
-        category: 'invalid_url',
-        status: 400,
-        code: 'INVALID_CUSTOM_ENDPOINT',
-        message: check.reason || 'Custom provider URL is invalid or unsafe.',
-        retryable: false,
-        failoverEligible: false,
-        healthState: 'DEGRADED',
-      });
-    }
-    return check.normalizedUrl;
-  }
+async function resolveBaseUrl(providerId: ProviderId): Promise<string> {
   return PROVIDER_MAP[providerId].defaultBaseUrl.replace(/\/+$/, '');
 }
 
@@ -385,7 +369,7 @@ async function callOpenAiCompatible(
   ctx: AdapterCallContext
 ): Promise<BrainResponse> {
   const startedAt = Date.now();
-  const baseUrl = await resolveBaseUrl(ctx.providerId, ctx.customEndpoint);
+  const baseUrl = await resolveBaseUrl(ctx.providerId);
   const url = normalizeOpenAiEndpoint(baseUrl);
   const safeHeaders = sanitizeCustomHeaders(ctx.customEndpoint?.customHeaders);
 
@@ -598,188 +582,6 @@ async function callOpenAiCompatible(
   }
 }
 
-async function callAnthropic(req: BrainRequest, ctx: AdapterCallContext): Promise<BrainResponse> {
-  const startedAt = Date.now();
-  const baseUrl = PROVIDER_MAP.anthropic.defaultBaseUrl.replace(/\/+$/, '');
-  const timeoutMs = ctx.timeoutMs ?? req.timeoutMs ?? 20_000;
-  const { controller, cleanup, didTimeout } = createTimeoutController(timeoutMs, ctx.signal ?? req.signal);
-  const wantsStream = Boolean(ctx.onDelta);
-
-  const anthropicMessages = req.messages.map((m) => ({
-    role: m.role === 'assistant' ? 'assistant' : 'user',
-    content: m.text,
-  }));
-
-  try {
-    const res = await fetch(`${baseUrl}/messages`, {
-      method: 'POST',
-      redirect: 'manual',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': ctx.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: ctx.model,
-        system: req.systemPrompt || undefined,
-        messages: anthropicMessages,
-        max_tokens: ctx.maxTokens ?? req.maxTokens ?? 1024,
-        temperature: typeof ctx.temperature === 'number' ? ctx.temperature : req.temperature ?? 0.7,
-        stream: wantsStream,
-      }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw makeAdapterError(
-        classifyHttpFailure('anthropic', res.status, text, res.headers.get('retry-after'), ctx.apiKey)
-      );
-    }
-
-    if (wantsStream && res.body) {
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let fullText = '';
-      let firstTokenMs: number | undefined;
-      let finishReason: string | undefined;
-      let promptTokens: number | undefined;
-      let completionTokens: number | undefined;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const dataStr = line.slice(5).trim();
-          if (!dataStr) continue;
-          try {
-            const event = JSON.parse(dataStr) as {
-              type?: string;
-              delta?: { type?: string; text?: string; stop_reason?: string };
-              message?: { usage?: { input_tokens?: number } };
-              usage?: { output_tokens?: number };
-            };
-            if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta' && event.delta.text) {
-              if (firstTokenMs === undefined) firstTokenMs = Date.now() - startedAt;
-              fullText += event.delta.text;
-              ctx.onDelta?.(event.delta.text);
-            }
-            if (event.type === 'message_start' && event.message?.usage?.input_tokens) {
-              promptTokens = event.message.usage.input_tokens;
-            }
-            if (event.type === 'message_delta') {
-              if (event.delta?.stop_reason) finishReason = event.delta.stop_reason;
-              if (event.usage?.output_tokens) completionTokens = event.usage.output_tokens;
-            }
-          } catch {
-            // Skip malformed SSE line
-          }
-        }
-      }
-
-      if (!fullText.trim()) {
-        if (isContentRefusalReason(finishReason)) {
-          return {
-            text: '',
-            providerId: 'anthropic',
-            model: ctx.model,
-            latencyMs: Date.now() - startedAt,
-            finishReason,
-            refusal: true,
-          };
-        }
-        throw makeAdapterError({
-          category: 'empty_response',
-          status: 502,
-          code: 'EMPTY_RESPONSE',
-          message: 'Anthropic Claude returned an empty response.',
-          retryable: true,
-          failoverEligible: true,
-          healthState: 'DEGRADED',
-        });
-      }
-
-      return {
-        text: fullText,
-        providerId: 'anthropic',
-        model: ctx.model,
-        latencyMs: Date.now() - startedAt,
-        firstTokenMs,
-        finishReason,
-        usage:
-          promptTokens !== undefined || completionTokens !== undefined
-            ? {
-                promptTokens,
-                completionTokens,
-                totalTokens: (promptTokens ?? 0) + (completionTokens ?? 0),
-              }
-            : undefined,
-      };
-    }
-
-    const json = (await res.json()) as {
-      content?: Array<{ type?: string; text?: string }>;
-      stop_reason?: string;
-      usage?: { input_tokens?: number; output_tokens?: number };
-    };
-    const text = (json.content ?? [])
-      .filter((c) => c.type === 'text' && typeof c.text === 'string')
-      .map((c) => c.text)
-      .join('');
-    const refusal = isContentRefusalReason(json.stop_reason);
-
-    if (!text.trim() && !refusal) {
-      throw makeAdapterError({
-        category: 'empty_response',
-        status: 502,
-        code: 'EMPTY_RESPONSE',
-        message: 'Anthropic Claude returned an empty response.',
-        retryable: true,
-        failoverEligible: true,
-        healthState: 'DEGRADED',
-      });
-    }
-
-    return {
-      text,
-      providerId: 'anthropic',
-      model: ctx.model,
-      latencyMs: Date.now() - startedAt,
-      finishReason: json.stop_reason,
-      refusal,
-      usage: json.usage
-        ? {
-            promptTokens: json.usage.input_tokens,
-            completionTokens: json.usage.output_tokens,
-            totalTokens: (json.usage.input_tokens ?? 0) + (json.usage.output_tokens ?? 0),
-          }
-        : undefined,
-    };
-  } catch (err: unknown) {
-    if (didTimeout()) {
-      throw makeAdapterError({
-        category: 'timeout',
-        status: 504,
-        code: 'PROVIDER_TIMEOUT',
-        message: `Anthropic Claude timed out after ${timeoutMs}ms.`,
-        retryable: true,
-        failoverEligible: true,
-        healthState: 'DEGRADED',
-      });
-    }
-    throw makeAdapterError(classifyThrownError('anthropic', err, ctx.apiKey));
-  } finally {
-    cleanup();
-  }
-}
-
 function formatConversationAsGeminiInput(messages: NormalizedMessage[]): string {
   if (messages.length === 1) return messages[0].text;
   return messages
@@ -939,9 +741,6 @@ export async function invokeProviderAdapter(
   if (meta.protocol === 'gemini_interactions') {
     return callGeminiBrain(req, ctx);
   }
-  if (meta.protocol === 'anthropic_messages') {
-    return callAnthropic(req, ctx);
-  }
   return callOpenAiCompatible(req, ctx);
 }
 
@@ -988,7 +787,7 @@ export async function listProviderModels(ctx: {
     return { models: meta.suggestedModels, source: 'catalog' };
   }
 
-  const baseUrl = await resolveBaseUrl(ctx.providerId, ctx.customEndpoint);
+  const baseUrl = await resolveBaseUrl(ctx.providerId);
   const url = normalizeModelsEndpoint(baseUrl);
   const { controller, cleanup } = createTimeoutController(10_000);
   try {

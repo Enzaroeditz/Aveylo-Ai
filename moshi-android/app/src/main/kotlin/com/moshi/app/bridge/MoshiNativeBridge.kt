@@ -332,7 +332,7 @@ class MoshiNativeBridge(
             }
         }
         if (order.isEmpty()) {
-            order.addAll(listOf("groq", "openrouter", "gemini", "openai", "anthropic", "xai_grok", "deepseek", "mistral"))
+            order.addAll(listOf("gemini", "openai"))
         }
         val histList = mutableListOf<Pair<String, String>>()
         val histArr = parsed.optJSONArray("history")
@@ -377,7 +377,7 @@ class MoshiNativeBridge(
                     .put("code", if (errors.isEmpty()) "NO_PROVIDER_CONFIGURED" else "ALL_PROVIDERS_FAILED")
                     .put(
                         "message",
-                        if (errors.isEmpty()) "No AI provider key is configured in Android Keystore. Add Groq or OpenRouter in Configure."
+                        if (errors.isEmpty()) "No AI provider key is configured in Android Keystore. Add Google Gemini or OpenAI in Configure."
                         else errors.joinToString(" | ").take(300)
                     )
             )
@@ -558,7 +558,9 @@ class MoshiNativeBridge(
             return errorJson("INVALID_CONFIG", "Malformed voice pipeline configuration JSON.")
         }
         val config = LiveSessionConfig(
-            modelId = parsed.optString("modelId").ifBlank { "models/gemini-4-live" }.take(120),
+            modelId = parsed.optString("modelId")
+                .ifBlank { "models/gemini-2.5-flash-native-audio-preview-09-2025" }
+                .take(120),
             voiceName = parsed.optString("voiceName").ifBlank { "Leda" }.take(32),
             voiceStyle = parsed.optString("voiceStyle").ifBlank { "vtuber" }.take(24),
             userName = parsed.optString("userName").ifBlank { "Friend" }.take(40),

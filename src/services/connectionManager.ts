@@ -11,13 +11,23 @@ export type RuntimeConnectionMode =
   | 'web_express';
 
 export type SubsystemStatus =
+  | 'INITIALIZING'
   | 'READY'
+  | 'KEY SAVED'
+  | 'VERIFYING'
+  | 'VERIFIED'
   | 'CONNECTED'
   | 'CONNECTING'
+  | 'LISTENING'
+  | 'STANDALONE MODE'
   | 'NOT CONFIGURED'
   | 'INVALID KEY'
+  | 'INVALID CREDENTIAL'
+  | 'MODEL UNAVAILABLE'
   | 'OFFLINE'
   | 'SERVER UNAVAILABLE'
+  | 'CONNECTION ERROR'
+  | 'PERMISSION DENIED'
   | 'AUTHENTICATION FAILED'
   | 'QUOTA EXCEEDED'
   | 'RATE LIMITED'
@@ -178,10 +188,10 @@ class AveyloConnectionManager {
         updatedAt: now,
       },
       androidBridge: makeEntry('androidBridge', 'Android Native Bridge', 'UNSUPPORTED', 'Browser host mode'),
-      remoteBackend: makeEntry('remoteBackend', 'Remote Backend Server', 'CONNECTING', 'Checking backend availability…'),
-      primaryBrain: makeEntry('primaryBrain', 'Primary AI Brain (Groq)', 'NOT CONFIGURED', 'No key verified yet'),
-      secondaryBrain: makeEntry('secondaryBrain', 'Secondary Brain (OpenRouter)', 'NOT CONFIGURED', 'No key verified yet'),
-      geminiLive: makeEntry('geminiLive', 'Gemini Live Voice', 'NOT CONFIGURED', 'Idle'),
+      remoteBackend: makeEntry('remoteBackend', 'Server & Uplink', 'INITIALIZING', 'Detecting runtime mode…'),
+      primaryBrain: makeEntry('primaryBrain', 'Primary AI Brain', 'INITIALIZING', 'Checking credentials…'),
+      secondaryBrain: makeEntry('secondaryBrain', 'Secondary AI Brain', 'NOT CONFIGURED', 'Optional failover backup'),
+      geminiLive: makeEntry('geminiLive', 'Gemini Live Voice', 'NOT CONFIGURED', 'Requires Gemini key (idle)'),
       microphone: makeEntry('microphone', 'Microphone Access', 'READY', 'Ready to request on tap'),
       audioPlayback: makeEntry('audioPlayback', 'Audio Playback', 'READY', 'Output device ready'),
       agentEngine: makeEntry('agentEngine', 'Agent Engine', 'READY', '6 domains standing by'),

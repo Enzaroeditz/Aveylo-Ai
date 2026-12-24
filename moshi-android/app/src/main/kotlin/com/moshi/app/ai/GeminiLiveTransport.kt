@@ -10,6 +10,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -17,7 +18,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 data class LiveSessionConfig(
-    val modelId: String = "models/gemini-4-live",
+    val modelId: String = "models/gemini-2.5-flash-native-audio-preview-09-2025",
     val voiceName: String = "Leda",
     val voiceStyle: String = "vtuber",
     val userName: String = "Friend",
@@ -277,12 +278,11 @@ class GeminiLiveTransport(
     }
 
     private fun buildAuthenticatedRequest(apiKey: String): Request {
-        // Ephemeral auth_tokens (BidiGenerateContentConstrained) are v1alpha-only in the
-        // Google GenAI SDK, whereas Gemini Live runs on v1beta BidiGenerateContent.
-        // Pass the Keystore-stored key strictly in the native OkHttp header (never in URL or WebView).
+        // BidiGenerateContent WebSocket requires ?key= query parameter on v1beta.
+        // Never log this URL or expose the key to WebView JS or error messages.
+        val encodedKey = URLEncoder.encode(apiKey.trim(), StandardCharsets.UTF_8.name())
         return Request.Builder()
-            .url(DIRECT_WS_ENDPOINT)
-            .header("x-goog-api-key", apiKey)
+            .url("$DIRECT_WS_ENDPOINT?key=$encodedKey")
             .build()
     }
 
@@ -313,14 +313,12 @@ class GeminiLiveTransport(
 
     private fun sendRawAudio(pcmBytes: ByteArray) {
         val b64 = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
+        val chunk = JSONObject()
+            .put("mimeType", "audio/pcm;rate=16000")
+            .put("data", b64)
         val payload = JSONObject().put(
-            "realtime_input",
-            JSONObject().put(
-                "audio",
-                JSONObject()
-                    .put("mime_type", "audio/pcm;rate=16000")
-                    .put("data", b64)
-            )
+            "realtimeInput",
+            JSONObject().put("mediaChunks", JSONArray().put(chunk))
         )
         webSocket?.send(payload.toString())
     }
@@ -329,7 +327,7 @@ class GeminiLiveTransport(
         val clean = text.trim()
         if (!isConnected || !isSetupComplete || clean.isEmpty()) return false
         val msg = JSONObject().put(
-            "client_content",
+            "clientContent",
             JSONObject()
                 .put(
                     "turns",
@@ -339,7 +337,7 @@ class GeminiLiveTransport(
                             .put("parts", JSONArray().put(JSONObject().put("text", clean)))
                     )
                 )
-                .put("turn_complete", true)
+                .put("turnComplete", true)
         )
         return webSocket?.send(msg.toString()) == true
     }
@@ -347,10 +345,10 @@ class GeminiLiveTransport(
     fun interrupt() {
         if (!isConnected) return
         val msg = JSONObject().put(
-            "client_content",
+            "clientContent",
             JSONObject()
                 .put("turns", JSONArray())
-                .put("turn_complete", true)
+                .put("turnComplete", true)
         )
         webSocket?.send(msg.toString())
     }
@@ -417,20 +415,20 @@ class GeminiLiveTransport(
                 config.voiceStyle.equals("japanese_girl", ignoreCase = true) ||
                     config.voiceStyle.equals("vtuber", ignoreCase = true)
             val speechConfig = JSONObject().put(
-                "voice_config",
+                "voiceConfig",
                 JSONObject().put(
-                    "prebuilt_voice_config",
-                    JSONObject().put("voice_name", config.voiceName.ifBlank { "Leda" })
+                    "prebuiltVoiceConfig",
+                    JSONObject().put("voiceName", config.voiceName.ifBlank { "Leda" })
                 )
             )
             if (isEnglishStyle) {
-                speechConfig.put("language_code", "en-US")
+                speechConfig.put("languageCode", "en-US")
             }
 
             val setup = JSONObject()
                 .put("model", normalizedModel)
                 .put(
-                    "system_instruction",
+                    "systemInstruction",
                     JSONObject().put(
                         "parts",
                         JSONArray().put(
@@ -446,19 +444,20 @@ class GeminiLiveTransport(
                     )
                 )
                 .put(
-                    "generation_config",
+                    "generationConfig",
                     JSONObject()
-                        .put("response_modalities", JSONArray().put("AUDIO"))
-                        .put("speech_config", speechConfig)
+                        .put("responseModalities", JSONArray().put("AUDIO"))
+                        .put("speechConfig", speechConfig)
                 )
-                .put("output_audio_transcription", JSONObject())
-                .put("input_audio_transcription", JSONObject())
+                .put("outputAudioTranscription", JSONObject())
+                .put("inputAudioTranscription", JSONObject())
 
             return JSONObject().put("setup", setup).toString()
         }
 
         /**
          * Pure JVM-testable BidiGenerateContent JSON parser.
+         * Supports both camelCase (REST/WS JSON default) and snake_case keys.
          */
         @JvmStatic
         fun parseServerMessages(rawJson: String): List<LiveServerEvent> {
@@ -469,38 +468,41 @@ class GeminiLiveTransport(
                 return listOf(LiveServerEvent.Error("Malformed server JSON frame."))
             }
 
-            if (json.has("setupComplete")) {
+            if (json.has("setupComplete") || json.has("setup_complete")) {
                 events.add(LiveServerEvent.SetupComplete)
             }
 
-            if (json.has("serverContent")) {
-                val content = json.optJSONObject("serverContent")
-                if (content != null) {
-                    if (content.optBoolean("interrupted", false)) {
-                        events.add(LiveServerEvent.Interrupted)
-                    }
-                    val modelTurn = content.optJSONObject("modelTurn")
-                    val parts = modelTurn?.optJSONArray("parts")
-                    if (parts != null) {
-                        for (i in 0 until parts.length()) {
-                            val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData")
-                            val data = inlineData?.optString("data").orEmpty()
-                            if (data.isNotEmpty()) {
-                                events.add(LiveServerEvent.AudioOutput(data))
-                            }
+            val content = json.optJSONObject("serverContent") ?: json.optJSONObject("server_content")
+            if (content != null) {
+                if (content.optBoolean("interrupted", false)) {
+                    events.add(LiveServerEvent.Interrupted)
+                }
+                val modelTurn = content.optJSONObject("modelTurn") ?: content.optJSONObject("model_turn")
+                val parts = modelTurn?.optJSONArray("parts")
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        val part = parts.optJSONObject(i) ?: continue
+                        val inlineData = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data")
+                        val data = inlineData?.optString("data").orEmpty()
+                        if (data.isNotEmpty()) {
+                            events.add(LiveServerEvent.AudioOutput(data))
                         }
                     }
-                    val outTx = content.optJSONObject("outputTranscription")?.optString("text").orEmpty()
-                    if (outTx.isNotEmpty()) {
-                        events.add(LiveServerEvent.OutputTranscript(outTx))
-                    }
-                    val inTx = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
-                    if (inTx.isNotEmpty()) {
-                        events.add(LiveServerEvent.InputTranscript(inTx))
-                    }
-                    if (content.optBoolean("turnComplete", false)) {
-                        events.add(LiveServerEvent.TurnComplete)
-                    }
+                }
+                val outTx = (content.optJSONObject("outputTranscription")
+                    ?: content.optJSONObject("output_transcription"))
+                    ?.optString("text").orEmpty()
+                if (outTx.isNotEmpty()) {
+                    events.add(LiveServerEvent.OutputTranscript(outTx))
+                }
+                val inTx = (content.optJSONObject("inputTranscription")
+                    ?: content.optJSONObject("input_transcription"))
+                    ?.optString("text").orEmpty()
+                if (inTx.isNotEmpty()) {
+                    events.add(LiveServerEvent.InputTranscript(inTx))
+                }
+                if (content.optBoolean("turnComplete", false) || content.optBoolean("turn_complete", false)) {
+                    events.add(LiveServerEvent.TurnComplete)
                 }
             }
 
