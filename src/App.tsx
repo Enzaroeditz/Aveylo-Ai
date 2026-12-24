@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { BackupVoicePipeline } from './ai/backupVoicePipeline';
 import { IshaAudioEngine } from './ai/ishaAudioEngine';
 import { IshaLiveClient, type IshaLiveConfig } from './ai/ishaLiveClient';
 import { IshaWakeWordListener, isWakeWordSupported } from './ai/ishaWakeWord';
@@ -18,12 +19,17 @@ import { DEFAULT_TYPOGRAPHY_SETTINGS } from './utils/typographySettings';
 import {
   confirmNativeAutonomousStep,
   getNativeAutonomousTaskState,
+  getNativeBridgeState,
+  getNativeProviderStatuses,
   isAndroidNativeHost,
   startNativeAutonomousTask,
+  startNativeVoicePipeline,
   stopNativeAutonomousTask,
+  stopNativeVoicePipeline,
   subscribeNativeEvent,
   type AutonomousAgentState,
 } from './bridge/moshiNativeBridge';
+import { connectionManager } from './services/connectionManager';
 import { AutomationView } from './components/AutomationView';
 import { IshaDiagnosticsScreen } from './components/isha/IshaDiagnosticsScreen';
 import { MemoryView } from './components/MemoryView';
@@ -33,6 +39,14 @@ import { MoshiNavigation } from './components/MoshiNavigation';
 import { SettingsModal } from './components/SettingsModal';
 import { ThemeBackdrop } from './components/ThemeBackdrop';
 import { AveyloStartupOverlay } from './components/startup/AveyloStartupOverlay';
+import {
+  getLastStartupDate,
+  getTodayDateKey,
+  hasStartupPlayedThisSession,
+  markStartupDate,
+  markStartupPlayedThisSession,
+  shouldPlayStartup,
+} from './startup/startupManager';
 import { SentinelModeView } from './components/ultron/SentinelModeView';
 import { UltronBeastModeView } from './components/ultron/UltronBeastModeView';
 import { loadCreatorProfile, PUBLIC_BRANDING } from './config/identity';
@@ -73,6 +87,7 @@ import {
   type HologramProfile,
   type HologramRendererId,
   type PerformanceProfile,
+  type StartupAnimationStyle,
   type StartupSettings,
 } from './utils/hologramSettings';
 import { memoryStore } from './utils/memoryStore';
@@ -211,13 +226,33 @@ export function App() {
   const [presets, setPresets] = useState<FavoritePreset[]>(() => loadFavoritePresets());
   const [canUndo, setCanUndo] = useState(false);
   const [pendingClarification, setPendingClarification] = useState<ClarificationPrompt | null>(null);
-  const [startupOverlay, setStartupOverlay] = useState<'brand' | 'beast' | null>(() => {
-    const mode = loadInterfaceMode();
+  const initialStartupDecision = useMemo(() => {
     const s = loadStartupSettings();
-    if (mode === 'beast' && s.beastStartupEnabled) return 'beast';
-    if (s.enabled) return 'brand';
-    return null;
+    const isReducedMotion =
+      initialLoad.settings.reducedMotion ||
+      (typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const decision = shouldPlayStartup({
+      settings: s,
+      isColdLaunch: true,
+      lastLaunchDate: getLastStartupDate(),
+      todayDate: getTodayDateKey(),
+      isReducedMotion,
+      hasPlayedThisSession: hasStartupPlayedThisSession(),
+    });
+    return decision;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [startupOverlay, setStartupOverlay] = useState<'brand' | 'beast' | null>(() => {
+    if (!initialStartupDecision.shouldPlay) return null;
+    markStartupPlayedThisSession();
+    markStartupDate(getTodayDateKey());
+    return loadInterfaceMode() === 'beast' ? 'beast' : 'brand';
   });
+  const [startupEffectiveStyle, setStartupEffectiveStyle] = useState<StartupAnimationStyle>(() =>
+    initialStartupDecision.style === 'skip' ? 'cinematic' : initialStartupDecision.style
+  );
 
   // Restored Moshi navigation & overlays
   const [activeSection, setActiveSection] = useState<NavSection>('HOME');
@@ -267,6 +302,11 @@ export function App() {
   const audioEngineRef = useRef<IshaAudioEngine | null>(null);
   const liveClientRef = useRef<IshaLiveClient | null>(null);
   const wakeListenerRef = useRef<IshaWakeWordListener | null>(null);
+  const backupVoiceRef = useRef<BackupVoicePipeline | null>(null);
+  const isBackupListeningRef = useRef(false);
+  const hasApiKeyRef = useRef<boolean | null>(hasApiKey);
+  const sendCommandTextRef = useRef<((raw: string) => Promise<void>) | null>(null);
+  const startBackupVoiceRef = useRef<((initialPrompt?: string) => void) | null>(null);
   const micRmsRef = useRef(0);
   const outputRmsRef = useRef(0);
   const orbStateRef = useRef<IshaOrbState>('IDLE');
@@ -296,6 +336,9 @@ export function App() {
   useEffect(() => {
     orbStateRef.current = orbState;
   }, [orbState]);
+  useEffect(() => {
+    hasApiKeyRef.current = hasApiKey;
+  }, [hasApiKey]);
   useEffect(() => {
     isLiveActiveRef.current = isLiveActive;
   }, [isLiveActive]);
@@ -411,16 +454,80 @@ export function App() {
     saveSecureItem(ENCRYPTED_MEMORIES_KEY, memories, true).catch(() => undefined);
   }, [memories]);
 
-  // Check backend health & online/offline status
+  // Check backend health & online/offline status without misreporting server failure as KEY MISSING
   useEffect(() => {
     const checkHealth = async () => {
+      if (isAndroidNativeHost()) {
+        const native = getNativeBridgeState();
+        const provRes = getNativeProviderStatuses();
+        const geminiConfigured =
+          native.credential.isConfigured ||
+          Boolean(provRes?.providers?.gemini?.configured);
+        const groqConfigured = Boolean(provRes?.providers?.groq?.configured);
+        const openRouterConfigured = Boolean(provRes?.providers?.openrouter?.configured);
+
+        connectionManager.updateSubsystem(
+          'androidBridge',
+          'CONNECTED',
+          'Native Android Keystore & voice bridge active'
+        );
+        connectionManager.updateSubsystem(
+          'primaryBrain',
+          groqConfigured ? 'READY' : 'NOT CONFIGURED',
+          groqConfigured ? 'Groq key stored in Android Keystore' : 'Add Groq key in AI Engine Management'
+        );
+        connectionManager.updateSubsystem(
+          'secondaryBrain',
+          openRouterConfigured ? 'READY' : 'NOT CONFIGURED',
+          openRouterConfigured ? 'OpenRouter key stored in Android Keystore' : 'Optional backup key'
+        );
+        connectionManager.updateSubsystem(
+          'geminiLive',
+          native.credential.isVerified ? 'CONNECTED' : geminiConfigured ? 'READY' : 'NOT CONFIGURED',
+          native.credential.isVerified
+            ? `Verified (${native.credential.verifiedModel})`
+            : geminiConfigured
+              ? 'Key stored in Android Keystore'
+              : 'Add Gemini key for Live voice'
+        );
+        setHasApiKey(geminiConfigured || groqConfigured || openRouterConfigured);
+      }
+
+      const healthUrl = connectionManager.resolveApiUrl('/api/health');
+      if (!healthUrl) {
+        connectionManager.updateSubsystem(
+          'remoteBackend',
+          'NOT CONFIGURED',
+          'Standalone Android mode (direct provider APIs)'
+        );
+        return;
+      }
+
       try {
-        const res = await fetch('/api/health');
-        if (!res.ok) return;
-        const data = (await res.json()) as { hasApiKey?: boolean };
-        setHasApiKey(Boolean(data.hasApiKey));
+        const started = performance.now();
+        const res = await fetch(healthUrl);
+        const latency = Math.round(performance.now() - started);
+        if (!res.ok) {
+          connectionManager.updateSubsystem('remoteBackend', 'SERVER UNAVAILABLE', `HTTP ${res.status}`);
+          return;
+        }
+        const data = (await res.json()) as { hasApiKey?: boolean; primaryBrain?: string };
+        connectionManager.updateSubsystem('remoteBackend', 'CONNECTED', `Backend online (${latency}ms)`, latency);
+        if (data.hasApiKey !== undefined) {
+          setHasApiKey((prev) => (isAndroidNativeHost() ? Boolean(prev || data.hasApiKey) : Boolean(data.hasApiKey)));
+        }
+        connectionManager.updateSubsystem(
+          'geminiLive',
+          data.hasApiKey ? 'READY' : 'NOT CONFIGURED',
+          data.hasApiKey ? 'Server Gemini key ready' : 'Configure Gemini key in AI Engine Management'
+        );
       } catch {
-        setHasApiKey(false);
+        // NEVER equate unreachable server with KEY MISSING
+        connectionManager.updateSubsystem(
+          'remoteBackend',
+          'SERVER UNAVAILABLE',
+          'Backend unreachable — key status unknown'
+        );
       }
     };
     checkHealth();
@@ -717,9 +824,16 @@ export function App() {
       },
       onError: ({ code, message, hint }) => {
         addEvent('error', 'voice', `${message}${hint ? ` ${hint}` : ''}`, code);
+        if (code === 'MISSING_API_KEY') {
+          setHasApiKey(false);
+          engine.stopCapture();
+          engine.clearPlaybackQueue();
+          setIsLiveActive(false);
+          startBackupVoiceRef.current?.();
+          return;
+        }
         setStatusText(`Error: ${message}`);
         if (
-          code === 'MISSING_API_KEY' ||
           code === 'INVALID_API_KEY' ||
           code === 'BILLING_REQUIRED' ||
           code === 'PERMISSION_DENIED'
@@ -739,10 +853,12 @@ export function App() {
       onDisconnected: (reason) => {
         engine.stopCapture();
         engine.clearPlaybackQueue();
-        setIsLiveActive(false);
-        setAmplitude(0);
-        setOrbState(isOnlineRef.current ? 'IDLE' : 'OFFLINE');
-        setStatusText(reason || 'Core armed — speak to Aveylo');
+        if (!isBackupListeningRef.current) {
+          setIsLiveActive(false);
+          setAmplitude(0);
+          setOrbState(isOnlineRef.current ? 'IDLE' : 'OFFLINE');
+          setStatusText(reason || 'Core armed — speak to Aveylo');
+        }
         commitLiveTurnBuffers();
       },
     });
@@ -753,6 +869,7 @@ export function App() {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
       chatAbortRef.current?.abort();
       wakeListenerRef.current?.stop();
+      backupVoiceRef.current?.stop();
       client.disconnect();
       engine.destroy();
     };
@@ -778,6 +895,83 @@ export function App() {
     }
   }, [settings.preferredLanguage, settings.voiceStyle, settings.responseLength]);
 
+  const startBackupVoiceSession = useCallback(
+    (initialPrompt?: string) => {
+      if (initialPrompt?.trim()) {
+        void sendCommandTextRef.current?.(initialPrompt.trim());
+        return;
+      }
+      if (!backupVoiceRef.current) {
+        backupVoiceRef.current = new BackupVoicePipeline();
+      }
+      const backup = backupVoiceRef.current;
+      const lang = settingsRef.current.preferredLanguage || 'hinglish';
+
+      setIsSleeping(false);
+      setLiveUserSubtitle('');
+      setLiveAssistantSubtitle('');
+
+      const started = backup.start(lang, {
+        onStateChange: (state) => {
+          if (state === 'LISTENING') {
+            isBackupListeningRef.current = true;
+            setIsLiveActive(true);
+            setIsMuted(false);
+            setOrbState('LISTENING');
+            setStatusText('Backup Voice active — speak now…');
+            connectionManager.updateSubsystem(
+              'microphone',
+              'CONNECTED',
+              'Backup Voice recognition active'
+            );
+          } else if (state === 'UNDERSTANDING') {
+            isBackupListeningRef.current = false;
+            setIsLiveActive(false);
+            setOrbState('THINKING');
+            setStatusText('Processing your command…');
+          } else if (state === 'IDLE') {
+            isBackupListeningRef.current = false;
+            setIsLiveActive(false);
+            setOrbState(isOnlineRef.current ? 'IDLE' : 'OFFLINE');
+            setStatusText('Backup Voice ready — tap mic to speak or add Gemini key');
+          }
+        },
+        onTranscriptInterim: (interim) => {
+          setLiveUserSubtitle(interim);
+        },
+        onTranscriptFinal: (finalText) => {
+          isBackupListeningRef.current = false;
+          setIsLiveActive(false);
+          setLiveUserSubtitle(finalText);
+          void sendCommandTextRef.current?.(finalText);
+        },
+        onError: (msg) => {
+          isBackupListeningRef.current = false;
+          setIsLiveActive(false);
+          setOrbState('IDLE');
+          setStatusText(
+            msg.includes('unavailable')
+              ? 'Live voice needs a Gemini key — use keyboard or Configure → AI Engine.'
+              : msg
+          );
+          addEvent('warn', 'voice', msg, 'BACKUP_VOICE');
+        },
+      });
+
+      if (!started) {
+        isBackupListeningRef.current = false;
+        setIsLiveActive(false);
+        setOrbState('IDLE');
+        setStatusText('Live voice needs a Gemini key — use keyboard or open AI Engine Setup.');
+      }
+    },
+    [addEvent]
+  );
+
+  useEffect(() => {
+    startBackupVoiceRef.current = startBackupVoiceSession;
+  }, [startBackupVoiceSession]);
+
   const startLiveSession = useCallback(
     async (initialPrompt?: string) => {
       const engine = audioEngineRef.current;
@@ -787,6 +981,36 @@ export function App() {
       if (!isOnlineRef.current) {
         setOrbState('OFFLINE');
         setStatusText('Offline — reconnect to start live voice.');
+        return;
+      }
+
+      // On Android APK, always route to native Gemini Live PCM pipeline instead of a missing local WebSocket proxy
+      if (isAndroidNativeHost()) {
+        setIsSleeping(false);
+        setLiveUserSubtitle('');
+        setLiveAssistantSubtitle('');
+        setOrbState('THINKING');
+        setStatusText('Connecting live audio to Aveylo…');
+        const nativeAck = startNativeVoicePipeline({
+          voiceName: settingsRef.current.voice,
+          voiceStyle: settingsRef.current.voiceStyle,
+          userName: settingsRef.current.userName || 'Friend',
+          personality: settingsRef.current.personality || 'gf',
+        });
+        if (!nativeAck.ok) {
+          startBackupVoiceSession(initialPrompt);
+          return;
+        }
+        setIsLiveActive(true);
+        setIsMuted(false);
+        setStatusText('Connected to native Gemini Live voice…');
+        connectionManager.updateSubsystem('geminiLive', 'CONNECTING', 'Native Android PCM transport active');
+        return;
+      }
+
+      // If no Gemini Live key is configured on the server, switch seamlessly to Backup Voice Mode
+      if (hasApiKeyRef.current === false) {
+        startBackupVoiceSession(initialPrompt);
         return;
       }
 
@@ -829,11 +1053,18 @@ export function App() {
         }, 1200);
       }
     },
-    [addEvent, buildLiveConfig]
+    [addEvent, buildLiveConfig, startBackupVoiceSession]
   );
 
   const endLiveSession = useCallback(() => {
     commitLiveTurnBuffers();
+    if (isBackupListeningRef.current) {
+      isBackupListeningRef.current = false;
+      backupVoiceRef.current?.stop();
+    }
+    if (isAndroidNativeHost()) {
+      stopNativeVoicePipeline();
+    }
     audioEngineRef.current?.stopCapture();
     audioEngineRef.current?.clearPlaybackQueue();
     liveClientRef.current?.disconnect();
@@ -844,7 +1075,7 @@ export function App() {
   }, [commitLiveTurnBuffers]);
 
   const handleToggleMic = useCallback(() => {
-    if (isLiveActiveRef.current) {
+    if (isLiveActiveRef.current || isBackupListeningRef.current) {
       endLiveSession();
     } else {
       void startLiveSession();
@@ -1031,8 +1262,10 @@ export function App() {
       },
       applyPreset: (name) => handleApplyPresetById(name),
       queryProviderStatus: async () => {
-        const res = await fetch('/api/providers/status');
-        if (!res.ok) return 'Unable to check provider status.';
+        const url = connectionManager.resolveApiUrl('/api/providers/status');
+        if (!url) return 'Standalone Android mode — manage keys directly in Configure → AI Engine Management.';
+        const res = await fetch(url);
+        if (!res.ok) return 'Unable to reach provider status endpoint right now.';
         const snap = (await res.json()) as {
           activeBrainSlot: string;
           config: { slots: { primary_brain: { providerId: string; model: string }; secondary_brain: { providerId: string; model: string }; gemini_voice: { voiceName?: string } } };
@@ -1042,7 +1275,9 @@ export function App() {
         return `Active brain: ${active.providerId} (${active.model}) · Primary: ${snap.health.primary_brain.healthState} · Backup: ${snap.health.secondary_brain.healthState} · Voice: Gemini (${snap.health.gemini_voice.healthState})`;
       },
       switchBackupBrain: async () => {
-        const res = await fetch('/api/providers/route-control', {
+        const url = connectionManager.resolveApiUrl('/api/providers/route-control');
+        if (!url) return { ok: false, message: 'Switch provider roles directly inside AI Engine Management on standalone Android.' };
+        const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'switch_backup' }),
@@ -1051,7 +1286,9 @@ export function App() {
         return { ok: Boolean(json.ok), message: json.message || 'Done.' };
       },
       restorePrimaryBrain: async () => {
-        const res = await fetch('/api/providers/route-control', {
+        const url = connectionManager.resolveApiUrl('/api/providers/route-control');
+        if (!url) return { ok: false, message: 'Switch provider roles directly inside AI Engine Management on standalone Android.' };
+        const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'restore_auto' }),
@@ -1060,7 +1297,9 @@ export function App() {
         return { ok: Boolean(json.ok), message: json.message || 'Done.' };
       },
       toggleAutoFailover: async (enabled) => {
-        const res = await fetch('/api/providers/config', {
+        const url = connectionManager.resolveApiUrl('/api/providers/config');
+        if (!url) return { ok: true, message: 'Failover preference noted for standalone mode.' };
+        const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ failover: { autoFailoverEnabled: enabled } }),
@@ -1283,6 +1522,10 @@ export function App() {
     [addEvent, appendMessage, buildCustomizationHandlers, showNotice]
   );
 
+  useEffect(() => {
+    sendCommandTextRef.current = sendCommandText;
+  }, [sendCommandText]);
+
   const handleSendTextForm = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
@@ -1379,6 +1622,10 @@ export function App() {
           <AveyloStartupOverlay
             variant={startupOverlay}
             settings={startupSettings}
+            accentTone={settings.accentTone}
+            interfaceMode={interfaceMode}
+            effectiveStyle={startupEffectiveStyle}
+            preferredVoiceName={settings.voice}
             isOnline={isOnline}
             hasApiKey={hasApiKey}
             onComplete={() => setStartupOverlay(null)}
@@ -1416,6 +1663,10 @@ export function App() {
           <AveyloStartupOverlay
             variant={startupOverlay}
             settings={startupSettings}
+            accentTone={settings.accentTone}
+            interfaceMode={interfaceMode}
+            effectiveStyle={startupEffectiveStyle}
+            preferredVoiceName={settings.voice}
             isOnline={isOnline}
             hasApiKey={hasApiKey}
             onComplete={() => setStartupOverlay(null)}
@@ -1432,6 +1683,9 @@ export function App() {
         accentTone={settings.accentTone}
         isActive={isLiveActive}
         reducedMotion={settings.reducedMotion}
+        characterState={characterState}
+        amplitude={amplitude}
+        orbIntensity={settings.orbIntensity}
       />
 
       <MoshiNavigation
@@ -1481,6 +1735,7 @@ export function App() {
             onToggleSleep={handleToggleSleep}
             onOpenChat={() => setActiveSection('CHAT')}
             onOpenAutomation={() => setActiveSection('AUTOMATION')}
+            onOpenConfigure={() => setActiveSection('SETTINGS')}
             onMicPointerDown={handleMicPointerDown}
             onMicPointerUp={handleMicPointerUp}
             onMicPointerCancel={handleMicPointerCancel}
@@ -1583,7 +1838,14 @@ export function App() {
             onResetHologramProfile={handleResetHologramProfile}
             startupSettings={startupSettings}
             onUpdateStartupSettings={handleUpdateStartupSettings}
-            onReplayStartup={(variant) => setStartupOverlay(variant)}
+            onReplayStartup={(variant) => {
+              const previewStyle: StartupAnimationStyle =
+                startupSettings.animationStyle === 'instant'
+                  ? 'minimal'
+                  : startupSettings.animationStyle;
+              setStartupEffectiveStyle(previewStyle);
+              setStartupOverlay(variant);
+            }}
             performanceProfile={performanceProfile}
             onChangePerformance={setPerformanceProfile}
             onExportData={handleExportData}
@@ -1681,6 +1943,10 @@ export function App() {
         <AveyloStartupOverlay
           variant={startupOverlay}
           settings={startupSettings}
+          accentTone={settings.accentTone}
+          interfaceMode={interfaceMode}
+          effectiveStyle={startupEffectiveStyle}
+          preferredVoiceName={settings.voice}
           isOnline={isOnline}
           hasApiKey={hasApiKey}
           onComplete={() => setStartupOverlay(null)}

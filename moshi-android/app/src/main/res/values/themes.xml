@@ -1,7 +1,9 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.Moshi" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:windowBackground">#0C0E13</item>
-        <item name="android:statusBarColor">#0C0E13</item>
-        <item name="android:navigationBarColor">#0C0E13</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
     </style>
 </resources>

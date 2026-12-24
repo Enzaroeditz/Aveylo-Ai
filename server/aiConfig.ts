@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { credentialVault } from './providers/credentialVault';
 import {
   formatHiddenSystemMemoryForPrompt,
   isValidModelOption,
@@ -54,17 +55,23 @@ export const ALLOWED_MODEL_OPTIONS = new Set<ModelOption>([
 ]);
 
 export function getGeminiApiKey(): string | undefined {
-  const key = process.env.GEMINI_API_KEY?.trim();
-  return key && key.length > 0 ? key : undefined;
+  const envKey = process.env.GEMINI_API_KEY?.trim();
+  if (envKey && envKey.length > 0) return envKey;
+  const vaultKey = credentialVault.resolveProviderKey('gemini').key?.trim();
+  return vaultKey && vaultKey.length > 0 ? vaultKey : undefined;
 }
 
 let sharedAiInstance: GoogleGenAI | null = null;
+let sharedAiKey: string | undefined;
 let liveAiInstance: GoogleGenAI | null = null;
+let liveAiKey: string | undefined;
 
 export function getSharedAi(): GoogleGenAI {
-  if (!sharedAiInstance) {
+  const key = getGeminiApiKey();
+  if (!sharedAiInstance || sharedAiKey !== key) {
+    sharedAiKey = key;
     sharedAiInstance = new GoogleGenAI({
-      apiKey: getGeminiApiKey(),
+      apiKey: key,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -77,9 +84,11 @@ export function getSharedAi(): GoogleGenAI {
 
 // Live API (BidiGenerateContent) requires v1beta
 export function getLiveAi(): GoogleGenAI {
-  if (!liveAiInstance) {
+  const key = getGeminiApiKey();
+  if (!liveAiInstance || liveAiKey !== key) {
+    liveAiKey = key;
     liveAiInstance = new GoogleGenAI({
-      apiKey: getGeminiApiKey(),
+      apiKey: key,
       apiVersion: 'v1beta',
       httpOptions: {
         headers: {

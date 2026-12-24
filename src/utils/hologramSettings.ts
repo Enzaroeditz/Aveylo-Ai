@@ -15,6 +15,12 @@ export type PerformanceProfile = 'auto' | 'battery' | 'balanced' | 'high' | 'ult
 
 export type StartupStyle = 'aveylo_crimson' | 'cyber_cyan' | 'minimal_gold';
 
+export type StartupAnimationStyle = 'cinematic' | 'minimal' | 'instant';
+export type StartupColorMode = 'official' | 'follow_theme';
+export type StartupGreetingVoice = 'follow_selected' | 'deep_male' | 'soft_female' | 'system';
+export type StartupParticleQuality = 'low' | 'balanced' | 'high' | 'adaptive';
+export type StartupPlayFrequency = 'cold_only' | 'every_launch' | 'first_of_day' | 'disabled';
+
 export interface HologramProfile {
   scale: number; // 0.65 .. 1.5
   offsetX: number; // -20 .. 20 (%)
@@ -39,7 +45,16 @@ export interface StartupSettings {
   soundEnabled: boolean;
   soundVolume: number; // 0 .. 1
   visualStyle: StartupStyle;
-  speed: number; // 0.75 .. 1.5 (1 = 3.0s)
+  speed: number; // 0.75 .. 1.5
+  // Extended cinematic startup controls (Phase 7)
+  voiceGreetingEnabled: boolean;
+  sfxEnabled: boolean;
+  animationStyle: StartupAnimationStyle;
+  colorMode: StartupColorMode;
+  greetingVoice: StartupGreetingVoice;
+  particleQuality: StartupParticleQuality;
+  tapToSkip: boolean;
+  playFrequency: StartupPlayFrequency;
 }
 
 export interface HologramCatalogEntry {
@@ -113,11 +128,19 @@ export const DEFAULT_HOLOGRAM_PROFILES: Record<HologramRendererId, HologramProfi
 
 export const DEFAULT_STARTUP_SETTINGS: StartupSettings = {
   enabled: true,
-  beastStartupEnabled: true,
-  soundEnabled: false,
-  soundVolume: 0.35,
-  visualStyle: 'aveylo_crimson',
+  beastStartupEnabled: false,
+  soundEnabled: true,
+  soundVolume: 0.85,
+  visualStyle: 'cyber_cyan',
   speed: 1.0,
+  voiceGreetingEnabled: true,
+  sfxEnabled: true,
+  animationStyle: 'cinematic',
+  colorMode: 'follow_theme',
+  greetingVoice: 'follow_selected',
+  particleQuality: 'adaptive',
+  tapToSkip: true,
+  playFrequency: 'cold_only',
 };
 
 const KEYS = {
@@ -222,21 +245,76 @@ export function loadStartupSettings(): StartupSettings {
     const raw = window.localStorage.getItem(KEYS.startup);
     if (!raw) return { ...DEFAULT_STARTUP_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<StartupSettings>;
+    const animationStyle: StartupAnimationStyle =
+      parsed.animationStyle === 'cinematic' ||
+      parsed.animationStyle === 'minimal' ||
+      parsed.animationStyle === 'instant'
+        ? parsed.animationStyle
+        : DEFAULT_STARTUP_SETTINGS.animationStyle;
+    const colorMode: StartupColorMode =
+      parsed.colorMode === 'official' || parsed.colorMode === 'follow_theme'
+        ? parsed.colorMode
+        : DEFAULT_STARTUP_SETTINGS.colorMode;
+    const greetingVoice: StartupGreetingVoice =
+      parsed.greetingVoice === 'follow_selected' ||
+      parsed.greetingVoice === 'deep_male' ||
+      parsed.greetingVoice === 'soft_female' ||
+      parsed.greetingVoice === 'system'
+        ? parsed.greetingVoice
+        : DEFAULT_STARTUP_SETTINGS.greetingVoice;
+    const particleQuality: StartupParticleQuality =
+      parsed.particleQuality === 'low' ||
+      parsed.particleQuality === 'balanced' ||
+      parsed.particleQuality === 'high' ||
+      parsed.particleQuality === 'adaptive'
+        ? parsed.particleQuality
+        : DEFAULT_STARTUP_SETTINGS.particleQuality;
+    const playFrequency: StartupPlayFrequency =
+      parsed.playFrequency === 'cold_only' ||
+      parsed.playFrequency === 'every_launch' ||
+      parsed.playFrequency === 'first_of_day' ||
+      parsed.playFrequency === 'disabled'
+        ? parsed.playFrequency
+        : DEFAULT_STARTUP_SETTINGS.playFrequency;
+
     return {
       ...DEFAULT_STARTUP_SETTINGS,
       ...parsed,
+      animationStyle,
+      colorMode,
+      greetingVoice,
+      particleQuality,
+      playFrequency,
+      voiceGreetingEnabled:
+        typeof parsed.voiceGreetingEnabled === 'boolean'
+          ? parsed.voiceGreetingEnabled
+          : DEFAULT_STARTUP_SETTINGS.voiceGreetingEnabled,
+      sfxEnabled:
+        typeof parsed.sfxEnabled === 'boolean'
+          ? parsed.sfxEnabled
+          : DEFAULT_STARTUP_SETTINGS.sfxEnabled,
+      tapToSkip:
+        typeof parsed.tapToSkip === 'boolean'
+          ? parsed.tapToSkip
+          : DEFAULT_STARTUP_SETTINGS.tapToSkip,
       soundVolume:
-        typeof parsed.soundVolume === 'number'
+        typeof parsed.soundVolume === 'number' && Number.isFinite(parsed.soundVolume)
           ? Math.max(0, Math.min(1, parsed.soundVolume))
           : DEFAULT_STARTUP_SETTINGS.soundVolume,
       speed:
-        typeof parsed.speed === 'number'
+        typeof parsed.speed === 'number' && Number.isFinite(parsed.speed)
           ? Math.max(0.75, Math.min(1.5, parsed.speed))
           : DEFAULT_STARTUP_SETTINGS.speed,
     };
   } catch {
     return { ...DEFAULT_STARTUP_SETTINGS };
   }
+}
+
+export function restoreDefaultStartupSettings(): StartupSettings {
+  const fresh = { ...DEFAULT_STARTUP_SETTINGS };
+  saveStartupSettings(fresh);
+  return fresh;
 }
 
 export function saveStartupSettings(settings: StartupSettings): void {

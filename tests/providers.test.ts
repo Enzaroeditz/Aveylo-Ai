@@ -42,14 +42,14 @@ test('failover router switches to secondary on 503 while preserving conversation
     sleep: async () => {},
     invoke: async (req, ctx): Promise<BrainResponse> => {
       capturedHistories.push(req.messages.map((m) => ({ role: m.role, text: m.text })));
-      if (ctx.providerId === 'xai_grok') {
+      if (ctx.providerId === 'groq') {
         primaryCalls += 1;
         throw Object.assign(new Error('Service Unavailable'), {
           classified: {
             category: 'server_error',
             status: 503,
             code: 'PROVIDER_TEMPORARY_ERROR',
-            message: 'xAI Grok temporarily unavailable (HTTP 503).',
+            message: 'Groq temporarily unavailable (HTTP 503).',
             retryable: true,
             failoverEligible: true,
             healthState: 'UNAVAILABLE',
@@ -58,9 +58,9 @@ test('failover router switches to secondary on 503 while preserving conversation
       }
       secondaryCalls += 1;
       return {
-        text: 'Backup response from Gemini.',
-        providerId: 'gemini',
-        model: 'gemini-helium',
+        text: 'Backup response from OpenRouter.',
+        providerId: 'openrouter',
+        model: 'openai/gpt-4o-mini',
         latencyMs: 120,
       };
     },
@@ -78,7 +78,7 @@ test('failover router switches to secondary on 503 while preserving conversation
 
   assert.equal(result.usedSlot, 'secondary_brain');
   assert.equal(result.failoverOccurred, true);
-  assert.equal(result.response.text, 'Backup response from Gemini.');
+  assert.equal(result.response.text, 'Backup response from OpenRouter.');
   assert.equal(primaryCalls, 2); // 1 initial + 1 bounded retry
   assert.equal(secondaryCalls, 1);
   // Conversation history preserved verbatim for backup provider
@@ -91,7 +91,7 @@ test('failover router switches to secondary on 503 while preserving conversation
     systemPrompt: 'You are Aveylo.',
     messages: [{ role: 'user', text: 'What is my name?' }],
   });
-  assert.equal(cached.response.text, 'Backup response from Gemini.');
+  assert.equal(cached.response.text, 'Backup response from OpenRouter.');
   assert.equal(secondaryCalls, 1);
 });
 
@@ -164,7 +164,7 @@ test('primary brain auto-recovers after cooldown elapses', async () => {
     sleep: async () => {},
     resolveKey: () => ({ key: 'valid-key', source: 'vault' }),
     invoke: async (_req, ctx): Promise<BrainResponse> => {
-      if (ctx.providerId === 'xai_grok' && !primaryHealthy) {
+      if (ctx.providerId === 'groq' && !primaryHealthy) {
         throw Object.assign(new Error('Down'), {
           classified: {
             category: 'server_error',

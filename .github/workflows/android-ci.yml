@@ -8,9 +8,11 @@ on:
       - 'src/**'
       - 'index.html'
       - 'public/fonts/**'
+      - 'public/assets/brand/**'
       - 'scripts/sync-android-web.mjs'
       - 'tests/phaseC.test.ts'
       - 'tests/phaseD.test.ts'
+      - 'tests/startupSequence.test.ts'
       - 'package.json'
       - '.github/workflows/android-ci.yml'
   pull_request:

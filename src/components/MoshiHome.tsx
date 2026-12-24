@@ -64,6 +64,7 @@ interface MoshiHomeProps {
   onToggleSleep: () => void;
   onOpenChat: () => void;
   onOpenAutomation: () => void;
+  onOpenConfigure?: () => void;
   onMicPointerDown: () => void;
   onMicPointerUp: () => void;
   onMicPointerCancel: () => void;
@@ -106,6 +107,7 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
   onToggleSleep,
   onOpenChat,
   onOpenAutomation,
+  onOpenConfigure,
   onMicPointerDown,
   onMicPointerUp,
   onMicPointerCancel,
@@ -285,6 +287,15 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
             <p className="text-xs text-[var(--moshi-text-soft)] text-center tracking-wide">
               {statusText}
             </p>
+            {hasApiKey === false && onOpenConfigure && (
+              <button
+                type="button"
+                onClick={onOpenConfigure}
+                className="mt-0.5 min-h-[30px] px-3.5 rounded-full border border-[rgba(var(--moshi-accent-rgb),0.45)] bg-[rgba(var(--moshi-accent-rgb),0.12)] hover:bg-[rgba(var(--moshi-accent-rgb),0.22)] text-[10px] tracking-[0.16em] uppercase text-[var(--moshi-text)] transition-colors cursor-pointer"
+              >
+                Open AI Engine Setup
+              </button>
+            )}
             <p className="text-[10px] tracking-[0.18em] text-[var(--moshi-muted)]">
               {voiceName.toUpperCase()} · {orbIntensity.toUpperCase()} · DRAG TO SPIN 3D
             </p>

@@ -1,3 +1,5 @@
+import { connectionManager } from '../services/connectionManager';
+
 export interface MultiBrainStreamOptions {
   message: string;
   requestId?: string;
@@ -28,7 +30,11 @@ export interface MultiBrainStreamResult {
 export async function streamMultiBrainResponse(
   options: MultiBrainStreamOptions
 ): Promise<MultiBrainStreamResult> {
-  const res = await fetch('/api/ai/respond/stream', {
+  const url = connectionManager.resolveApiUrl('/api/ai/respond/stream');
+  if (!url) {
+    throw new Error('Backend server is not configured on this standalone Android build. Configure a provider key for direct Android chat.');
+  }
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: options.signal,

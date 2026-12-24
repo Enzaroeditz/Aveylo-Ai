@@ -9,6 +9,7 @@ import {
   PhoneIncoming,
   Play,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -59,12 +60,13 @@ import { clampSpeechRate } from '../utils/storage';
 import { PUBLIC_BRANDING, THIRD_PARTY_CREDITS } from '../config/identity';
 import { HologramStudio } from './studios/HologramStudio';
 import { TypographyStudio } from './studios/TypographyStudio';
-import type {
-  AppInterfaceMode,
-  HologramProfile,
-  HologramRendererId,
-  PerformanceProfile,
-  StartupSettings,
+import {
+  restoreDefaultStartupSettings,
+  type AppInterfaceMode,
+  type HologramProfile,
+  type HologramRendererId,
+  type PerformanceProfile,
+  type StartupSettings,
 } from '../utils/hologramSettings';
 import type { TypographySettings } from '../utils/typographySettings';
 import { AiEngineManagementPage } from './settings/AiEngineManagementPage';
@@ -1161,102 +1163,166 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
         )}
 
-        {/* 10 · Startup & Branding */}
+        {/* 10 · Startup & Intro Experience */}
         {startupSettings && onUpdateStartupSettings && (
-          <section className={`${MOSHI_GLASS_PANEL} p-5 space-y-3.5`}>
+          <section className={`${MOSHI_GLASS_PANEL} p-5 space-y-4`}>
             <h2 className="text-xs font-mono tracking-[0.2em] uppercase text-[var(--moshi-accent)] border-b border-[var(--moshi-divider)] pb-2.5">
-              10 · Startup &amp; Branding
+              10 · Startup &amp; Intro Experience
             </h2>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {toggleRow('Aveylo Tech Co. Startup Intro', startupSettings.enabled, () =>
+              {toggleRow('Cinematic Startup', startupSettings.enabled, () =>
                 onUpdateStartupSettings({ enabled: !startupSettings.enabled })
               )}
-              {toggleRow('Beast Mode Startup Sequence', startupSettings.beastStartupEnabled, () =>
-                onUpdateStartupSettings({ beastStartupEnabled: !startupSettings.beastStartupEnabled })
+              {toggleRow('Startup Voice Greeting', startupSettings.voiceGreetingEnabled, () =>
+                onUpdateStartupSettings({
+                  voiceGreetingEnabled: !startupSettings.voiceGreetingEnabled,
+                })
               )}
-              {toggleRow('Startup Audio Chime', startupSettings.soundEnabled, () =>
-                onUpdateStartupSettings({ soundEnabled: !startupSettings.soundEnabled })
+              {toggleRow('Startup Sound Effects', startupSettings.sfxEnabled, () =>
+                onUpdateStartupSettings({
+                  sfxEnabled: !startupSettings.sfxEnabled,
+                  soundEnabled: !startupSettings.sfxEnabled,
+                })
               )}
+              {toggleRow('Tap to Skip Intro', startupSettings.tapToSkip, () =>
+                onUpdateStartupSettings({ tapToSkip: !startupSettings.tapToSkip })
+              )}
+
               <div className={`${MOSHI_GLASS_SUBTLE} px-3.5 py-2 flex items-center justify-between gap-3 text-xs`}>
-                <span className="text-[var(--moshi-text-soft)]">Style</span>
+                <span className="text-[var(--moshi-text-soft)]">Animation Style</span>
                 <select
-                  aria-label="Startup visual style"
-                  value={startupSettings.visualStyle}
+                  aria-label="Startup animation style"
+                  value={startupSettings.animationStyle}
                   onChange={(e) =>
                     onUpdateStartupSettings({
-                      visualStyle: e.target.value as StartupSettings['visualStyle'],
+                      animationStyle: e.target.value as StartupSettings['animationStyle'],
                     })
                   }
                   className="bg-transparent text-[11px] font-mono uppercase text-[var(--moshi-accent)] outline-none cursor-pointer"
                 >
-                  <option value="aveylo_crimson">Aveylo Crimson</option>
-                  <option value="cyber_cyan">Cyber Cyan</option>
-                  <option value="minimal_gold">Minimal Gold</option>
+                  <option value="cinematic">Cinematic</option>
+                  <option value="minimal">Minimal</option>
+                  <option value="instant">Instant</option>
+                </select>
+              </div>
+
+              <div className={`${MOSHI_GLASS_SUBTLE} px-3.5 py-2 flex items-center justify-between gap-3 text-xs`}>
+                <span className="text-[var(--moshi-text-soft)]">Startup Color Mode</span>
+                <select
+                  aria-label="Startup color mode"
+                  value={startupSettings.colorMode}
+                  onChange={(e) =>
+                    onUpdateStartupSettings({
+                      colorMode: e.target.value as StartupSettings['colorMode'],
+                    })
+                  }
+                  className="bg-transparent text-[11px] font-mono uppercase text-[var(--moshi-accent)] outline-none cursor-pointer"
+                >
+                  <option value="follow_theme">Follow Current Theme</option>
+                  <option value="official">Official Aveylo Colors</option>
+                </select>
+              </div>
+
+              <div className={`${MOSHI_GLASS_SUBTLE} px-3.5 py-2 flex items-center justify-between gap-3 text-xs`}>
+                <span className="text-[var(--moshi-text-soft)]">Greeting Voice</span>
+                <select
+                  aria-label="Startup greeting voice"
+                  value={startupSettings.greetingVoice}
+                  onChange={(e) =>
+                    onUpdateStartupSettings({
+                      greetingVoice: e.target.value as StartupSettings['greetingVoice'],
+                    })
+                  }
+                  className="bg-transparent text-[11px] font-mono uppercase text-[var(--moshi-accent)] outline-none cursor-pointer"
+                >
+                  <option value="follow_selected">Follow Selected Voice</option>
+                  <option value="deep_male">Deep Male</option>
+                  <option value="soft_female">Soft Female</option>
+                  <option value="system">System Voice</option>
+                </select>
+              </div>
+
+              <div className={`${MOSHI_GLASS_SUBTLE} px-3.5 py-2 flex items-center justify-between gap-3 text-xs`}>
+                <span className="text-[var(--moshi-text-soft)]">Particle Quality</span>
+                <select
+                  aria-label="Startup particle quality"
+                  value={startupSettings.particleQuality}
+                  onChange={(e) =>
+                    onUpdateStartupSettings({
+                      particleQuality: e.target.value as StartupSettings['particleQuality'],
+                    })
+                  }
+                  className="bg-transparent text-[11px] font-mono uppercase text-[var(--moshi-accent)] outline-none cursor-pointer"
+                >
+                  <option value="low">Low</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="high">High</option>
+                  <option value="adaptive">Adaptive</option>
+                </select>
+              </div>
+
+              <div className={`${MOSHI_GLASS_SUBTLE} px-3.5 py-2 flex items-center justify-between gap-3 text-xs md:col-span-2`}>
+                <span className="text-[var(--moshi-text-soft)]">Play Greeting On</span>
+                <select
+                  aria-label="Play startup greeting frequency"
+                  value={startupSettings.playFrequency}
+                  onChange={(e) =>
+                    onUpdateStartupSettings({
+                      playFrequency: e.target.value as StartupSettings['playFrequency'],
+                    })
+                  }
+                  className="bg-transparent text-[11px] font-mono uppercase text-[var(--moshi-accent)] outline-none cursor-pointer"
+                >
+                  <option value="cold_only">Cold Startup Only</option>
+                  <option value="every_launch">Every Explicit App Launch</option>
+                  <option value="first_of_day">First Launch of the Day</option>
+                  <option value="disabled">Disabled</option>
                 </select>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-              <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-mono uppercase tracking-[0.14em]">
-                  <span className="text-[var(--moshi-muted)]">Chime Volume</span>
-                  <span className="text-[var(--moshi-accent)] tabular-nums">
-                    {Math.round(startupSettings.soundVolume * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={startupSettings.soundVolume}
-                  onChange={(e) =>
-                    onUpdateStartupSettings({ soundVolume: Number(e.target.value) })
-                  }
-                  className="moshi-slider w-full cursor-pointer"
-                />
+            <div className="space-y-1.5 pt-1">
+              <div className="flex justify-between text-[10px] font-mono uppercase tracking-[0.14em]">
+                <span className="text-[var(--moshi-muted)]">Greeting Volume</span>
+                <span className="text-[var(--moshi-accent)] tabular-nums">
+                  {Math.round(startupSettings.soundVolume * 100)}%
+                </span>
               </div>
-              <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-mono uppercase tracking-[0.14em]">
-                  <span className="text-[var(--moshi-muted)]">Intro Speed</span>
-                  <span className="text-[var(--moshi-accent)] tabular-nums">
-                    {startupSettings.speed.toFixed(2)}X
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.75}
-                  max={1.5}
-                  step={0.05}
-                  value={startupSettings.speed}
-                  onChange={(e) =>
-                    onUpdateStartupSettings({ speed: Number(e.target.value) })
-                  }
-                  className="moshi-slider w-full cursor-pointer"
-                />
-              </div>
+              <input
+                type="range"
+                aria-label="Startup greeting volume"
+                min={0}
+                max={1}
+                step={0.05}
+                value={startupSettings.soundVolume}
+                onChange={(e) =>
+                  onUpdateStartupSettings({ soundVolume: Number(e.target.value) })
+                }
+                className="moshi-slider w-full cursor-pointer"
+              />
             </div>
 
-            {onReplayStartup && (
-              <div className="flex flex-wrap gap-2 pt-1">
+            <div className="flex flex-wrap gap-2 pt-1">
+              {onReplayStartup && (
                 <button
                   type="button"
                   onClick={() => onReplayStartup('brand')}
-                  className={`${MOSHI_GLASS_SUBTLE} min-h-[38px] px-3.5 rounded-xl inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-[var(--moshi-text)] hover:border-[rgba(var(--moshi-accent-rgb),0.5)] cursor-pointer`}
+                  className={`${MOSHI_GLASS_SUBTLE} min-h-[38px] px-4 rounded-xl inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-[var(--moshi-text)] hover:border-[rgba(var(--moshi-accent-rgb),0.55)] cursor-pointer`}
                 >
                   <Play className="w-3.5 h-3.5 text-[var(--moshi-accent)]" />
-                  <span>Replay Brand Intro</span>
+                  <span>Preview Startup Animation</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onReplayStartup('beast')}
-                  className={`${MOSHI_GLASS_SUBTLE} min-h-[38px] px-3.5 rounded-xl inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-[var(--moshi-text)] hover:border-[#FF2A3A]/60 cursor-pointer`}
-                >
-                  <Play className="w-3.5 h-3.5 text-[#FF2A3A]" />
-                  <span>Replay Beast Intro</span>
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                type="button"
+                onClick={() => onUpdateStartupSettings(restoreDefaultStartupSettings())}
+                className={`${MOSHI_GLASS_SUBTLE} min-h-[38px] px-4 rounded-xl inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-[var(--moshi-text-soft)] hover:text-[var(--moshi-text)] cursor-pointer`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Restore Default Startup Settings</span>
+              </button>
+            </div>
           </section>
         )}
 

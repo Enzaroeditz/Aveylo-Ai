@@ -194,13 +194,16 @@ class GeminiLiveTransport(
                     isConnecting = false
                     isConnected = false
                     isSetupComplete = false
-                    if (isTransientSocketFailure(t) && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+                    val httpCode = response?.code
+                    val permanentCode = classifyPermanentHttpCode(httpCode, t.message)
+                    if (permanentCode == null && isTransientSocketFailure(t) && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
                         reconnectAttempts++
                         val retryGen = gen
+                        val backoffMs = computeJitteredBackoffMs(reconnectAttempts)
                         isConnecting = true
                         connectExecutor.execute {
                             try {
-                                Thread.sleep(600L)
+                                Thread.sleep(backoffMs)
                             } catch (_: InterruptedException) {
                                 return@execute
                             }
@@ -210,7 +213,7 @@ class GeminiLiveTransport(
                         return
                     }
                     listener.onError(
-                        "LIVE_CONNECTION_FAILED",
+                        permanentCode ?: "LIVE_CONNECTION_FAILED",
                         formatConnectionError(t, response)
                     )
                 }
@@ -222,6 +225,31 @@ class GeminiLiveTransport(
                 webSocket = socket
             }
         }
+    }
+
+    private fun classifyPermanentHttpCode(httpCode: Int?, rawMessage: String?): String? {
+        return when (httpCode) {
+            401 -> "AUTH_ERROR"
+            402 -> "QUOTA_EXCEEDED"
+            403 -> "PERMISSION_DENIED"
+            404 -> "MODEL_NOT_FOUND"
+            else -> {
+                val lower = rawMessage?.lowercase().orEmpty()
+                when {
+                    lower.contains("quota") || lower.contains("resource_exhausted") -> "QUOTA_EXCEEDED"
+                    lower.contains("invalid api key") || lower.contains("unauthorized") -> "AUTH_ERROR"
+                    lower.contains("model not found") -> "MODEL_NOT_FOUND"
+                    else -> null
+                }
+            }
+        }
+    }
+
+    private fun computeJitteredBackoffMs(attempt: Int): Long {
+        val base = 650.0 * Math.pow(2.0, (attempt - 1).coerceAtLeast(0).toDouble())
+        val capped = base.coerceAtMost(8000.0)
+        val jitter = 0.75 + Math.random() * 0.5
+        return (capped * jitter).toLong().coerceAtMost(8000L)
     }
 
     private fun isTransientSocketFailure(t: Throwable): Boolean {

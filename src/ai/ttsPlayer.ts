@@ -3,6 +3,8 @@
  * barge-in cancellation, and optional browser system TTS fallback.
  */
 
+import { connectionManager } from '../services/connectionManager';
+
 export interface SpeakQueueOptions {
   voice?: string;
   language?: 'hinglish' | 'hi' | 'en' | 'bn';
@@ -221,7 +223,11 @@ class GeminiTtsQueuePlayer {
       const controller = new AbortController();
       this.activeAbort = controller;
       try {
-        const res = await fetch('/api/tts/speak', {
+        const ttsUrl = connectionManager.resolveApiUrl('/api/tts/speak');
+        if (!ttsUrl) {
+          throw new Error('Standalone mode: using device TTS fallback');
+        }
+        const res = await fetch(ttsUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,

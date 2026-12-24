@@ -110,6 +110,126 @@ class KeystoreCredentialStore(
         )
     }
 
+    fun saveProviderKey(providerId: String, rawKey: String): Boolean {
+        val safeId = providerId.trim().lowercase()
+        require(safeId in SUPPORTED_PROVIDERS) { "Unsupported provider ID: $providerId" }
+        val trimmed = rawKey.trim()
+        require(trimmed.matches(KEY_PATTERN)) {
+            "API key format invalid. Enter a valid key without spaces."
+        }
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val encrypted = cipher.doFinal(trimmed.toByteArray(StandardCharsets.UTF_8))
+        val editor = prefs.edit()
+            .putString(pKeyCipher(safeId), Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString(pKeyIv(safeId), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString(pKeyMask(safeId), maskKey(trimmed))
+            .putLong(pKeyUpdated(safeId), System.currentTimeMillis())
+            .remove(pKeyError(safeId))
+        if (safeId == "gemini") {
+            editor
+                .putString(KEY_CIPHER, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                .putString(KEY_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .remove(KEY_ERROR_CODE)
+        }
+        return editor.commit()
+    }
+
+    fun readProviderKey(providerId: String): ReadResult {
+        val safeId = providerId.trim().lowercase()
+        val cipherTextB64 = prefs.getString(pKeyCipher(safeId), null)
+        val ivB64 = prefs.getString(pKeyIv(safeId), null)
+        if (cipherTextB64.isNullOrBlank() || ivB64.isNullOrBlank()) {
+            return if (safeId == "gemini") readApiKey() else ReadResult.Missing
+        }
+        return try {
+            val iv = Base64.decode(ivB64, Base64.NO_WRAP)
+            val cipherBytes = Base64.decode(cipherTextB64, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            val plain = String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8)
+            if (plain.isBlank()) {
+                ReadResult.Corrupted("Decrypted credential was empty.")
+            } else {
+                ReadResult.Present(plain)
+            }
+        } catch (e: Exception) {
+            ReadResult.Corrupted("Saved credential could not be decrypted (${e.javaClass.simpleName}).")
+        }
+    }
+
+    fun clearProviderKey(providerId: String): Boolean {
+        val safeId = providerId.trim().lowercase()
+        val editor = prefs.edit()
+            .remove(pKeyCipher(safeId))
+            .remove(pKeyIv(safeId))
+            .remove(pKeyMask(safeId))
+            .remove(pKeyUpdated(safeId))
+            .remove(pKeyVerified(safeId))
+            .remove(pKeyLatency(safeId))
+            .remove(pKeyError(safeId))
+        if (safeId == "gemini") {
+            editor
+                .remove(KEY_CIPHER)
+                .remove(KEY_IV)
+                .remove(KEY_VERIFIED_AT)
+                .remove(KEY_VERIFIED_MODEL)
+                .remove(KEY_ERROR_CODE)
+        }
+        return editor.commit()
+    }
+
+    fun recordProviderProbe(providerId: String, ok: Boolean, latencyMs: Long, errorCodeOrMsg: String?) {
+        val safeId = providerId.trim().lowercase()
+        val editor = prefs.edit().putLong(pKeyLatency(safeId), latencyMs)
+        if (ok) {
+            editor.putLong(pKeyVerified(safeId), System.currentTimeMillis()).remove(pKeyError(safeId))
+            if (safeId == "gemini") {
+                editor.putLong(KEY_VERIFIED_AT, System.currentTimeMillis()).remove(KEY_ERROR_CODE)
+            }
+        } else {
+            editor.putString(pKeyError(safeId), errorCodeOrMsg?.take(220) ?: "Verification failed")
+        }
+        editor.apply()
+    }
+
+    fun getAllProviderMetadataJson(): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        for (pid in SUPPORTED_PROVIDERS) {
+            val configured = prefs.contains(pKeyCipher(pid)) && prefs.contains(pKeyIv(pid)) ||
+                (pid == "gemini" && prefs.contains(KEY_CIPHER) && prefs.contains(KEY_IV))
+            val verifiedAt = prefs.getLong(pKeyVerified(pid), 0L).let {
+                if (it == 0L && pid == "gemini") prefs.getLong(KEY_VERIFIED_AT, 0L) else it
+            }
+            val obj = org.json.JSONObject()
+                .put("providerId", pid)
+                .put("configured", configured)
+                .put("source", if (configured) "keystore" else "none")
+                .put("maskedKey", prefs.getString(pKeyMask(pid), null) ?: if (configured) "••••key" else org.json.JSONObject.NULL)
+                .put("updatedAt", prefs.getLong(pKeyUpdated(pid), 0L).takeIf { it > 0L } ?: org.json.JSONObject.NULL)
+                .put("lastVerifiedAt", verifiedAt.takeIf { it > 0L } ?: org.json.JSONObject.NULL)
+                .put("lastLatencyMs", prefs.getLong(pKeyLatency(pid), -1L).takeIf { it >= 0L } ?: org.json.JSONObject.NULL)
+                .put("lastError", prefs.getString(pKeyError(pid), null) ?: org.json.JSONObject.NULL)
+            out.put(pid, obj)
+        }
+        return out
+    }
+
+    private fun maskKey(raw: String): String {
+        val t = raw.trim()
+        if (t.length <= 8) return "${t.take(2)}••••${t.takeLast(1)}"
+        val prefix = listOf("sk-", "xai-", "AIza", "gsk_", "or-").firstOrNull { t.startsWith(it) } ?: t.take(3)
+        return "${prefix}••••${t.takeLast(4)}"
+    }
+
+    private fun pKeyCipher(id: String) = "prov_${id}_cipher"
+    private fun pKeyIv(id: String) = "prov_${id}_iv"
+    private fun pKeyMask(id: String) = "prov_${id}_mask"
+    private fun pKeyUpdated(id: String) = "prov_${id}_updated"
+    private fun pKeyVerified(id: String) = "prov_${id}_verified"
+    private fun pKeyLatency(id: String) = "prov_${id}_latency"
+    private fun pKeyError(id: String) = "prov_${id}_error"
+
     private fun getOrCreateSecretKey(): SecretKey {
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         if (store.containsAlias(KEY_ALIAS)) {
@@ -142,6 +262,16 @@ class KeystoreCredentialStore(
         private const val KEY_VERIFIED_MODEL = "verifiedModel"
         private const val KEY_ERROR_CODE = "providerErrorCode"
 
-        val KEY_PATTERN = Regex("[A-Za-z0-9._-]{20,300}")
+        val SUPPORTED_PROVIDERS = setOf(
+            "gemini",
+            "openai",
+            "anthropic",
+            "xai_grok",
+            "groq",
+            "deepseek",
+            "openrouter",
+            "mistral"
+        )
+        val KEY_PATTERN = Regex("[A-Za-z0-9._-]{16,400}")
     }
 }

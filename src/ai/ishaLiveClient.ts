@@ -5,6 +5,8 @@ import type {
   IshaSpeakingStyle,
   IshaVoiceName,
 } from '../types/isha';
+import { connectionManager } from '../services/connectionManager';
+import { classifyVoiceError, computeBackoffWithJitterMs } from './voiceStateMachine';
 
 export interface IshaLiveConfig {
   userName: string;
@@ -63,8 +65,16 @@ export class IshaLiveClient {
     this.isSetupComplete = false;
     this.preSetupAudio = [];
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${window.location.host}/ws/live`;
+    const url = connectionManager.resolveWebSocketUrl('/ws/live');
+    if (!url) {
+      this.manualClose = true;
+      this.callbacks.onError?.({
+        code: 'STANDALONE_NO_BACKEND',
+        message: 'No WebSocket voice backend is configured. Use Android Native Voice or Backup Voice.',
+      });
+      this.callbacks.onDisconnected?.('No backend configured');
+      return;
+    }
     const ws = new WebSocket(url);
     this.ws = ws;
 
@@ -131,19 +141,19 @@ export class IshaLiveClient {
             break;
           case 'error': {
             const code = msg.code || 'LIVE_ERROR';
+            const classified = classifyVoiceError(code, msg.message);
             this.callbacks.onError?.({
-              code,
-              message: msg.message || 'Voice connection error.',
+              code: classified.code,
+              message: msg.message || classified.message,
               hint: msg.hint,
             });
-            // Non-retryable credential/billing/model errors disable auto-reconnect
-            if (
-              code === 'MISSING_API_KEY' ||
-              code === 'INVALID_API_KEY' ||
-              code === 'PERMISSION_DENIED' ||
-              code === 'BILLING_REQUIRED'
-            ) {
+            // Non-retryable credential/billing/quota/model errors disable auto-reconnect immediately
+            if (classified.permanent) {
               this.manualClose = true;
+              if (this.reconnectTimer !== null) {
+                window.clearTimeout(this.reconnectTimer);
+                this.reconnectTimer = null;
+              }
             }
             break;
           }
@@ -189,7 +199,7 @@ export class IshaLiveClient {
       return;
     }
     this.reconnectAttempts += 1;
-    const delayMs = Math.min(8000, 700 * Math.pow(2, this.reconnectAttempts - 1));
+    const delayMs = computeBackoffWithJitterMs(this.reconnectAttempts, { baseMs: 650, maxMs: 8000 });
     this.callbacks.onReconnecting?.(this.reconnectAttempts, this.maxReconnects);
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = window.setTimeout(() => {

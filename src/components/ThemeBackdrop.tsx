@@ -1,11 +1,15 @@
 import React from 'react';
-import type { AccentTone } from '../types/moshi';
+import type { AccentTone, CharacterState, OrbIntensity } from '../types/moshi';
 import { ACCENT_TONE_STYLES } from '../theme/moshiTheme';
+import { AveyloThemeCanvas } from './environments/AveyloThemeCanvas';
 
 interface ThemeBackdropProps {
   accentTone: AccentTone;
   isActive: boolean;
   reducedMotion: boolean;
+  characterState?: CharacterState;
+  amplitude?: number;
+  orbIntensity?: OrbIntensity;
 }
 
 interface ParticleSpec {
@@ -471,6 +475,9 @@ export const ThemeBackdrop: React.FC<ThemeBackdropProps> = ({
   accentTone,
   isActive,
   reducedMotion,
+  characterState = 'IDLE',
+  amplitude = 0,
+  orbIntensity = 'balanced',
 }) => {
   const activeTheme =
     ACCENT_TONE_STYLES[accentTone] ?? ACCENT_TONE_STYLES.ultron;
@@ -743,43 +750,18 @@ export const ThemeBackdrop: React.FC<ThemeBackdropProps> = ({
           ))}
         </>
       )}
-      {/* 5–8. DARK CORE VARIANTS — Crimson Core, Solar Ember, Dark Scarlet, Titanium Mono */}
+      {/* 5–8. UNIQUE CINEMATIC AVEYLO ENVIRONMENTS — Crimson Core, Solar Ember, Dark Scarlet, Titanium Mono */}
       {(accentTone === 'crimson' ||
         accentTone === 'solar' ||
         accentTone === 'blood' ||
         accentTone === 'ghost') && (
-        <>
-          <div
-            className="absolute inset-x-0 -top-16 h-[280px] blur-3xl opacity-35"
-            style={{
-              background: `radial-gradient(ellipse 70% 100% at 50% 0%, ${activeTheme.primaryHex}36 0%, ${activeTheme.secondaryHex}18 55%, transparent 82%)`,
-            }}
-          />
-          <div
-            className="absolute inset-x-0 bottom-0 h-[240px] blur-3xl opacity-30"
-            style={{
-              background: `linear-gradient(0deg, ${activeTheme.secondaryHex}30 0%, transparent 100%)`,
-            }}
-          />
-          <div
-            className="absolute inset-x-0 top-0 h-[1.5px] opacity-75"
-            style={{
-              background: `linear-gradient(90deg, transparent 4%, ${activeTheme.primaryHex} 50%, transparent 96%)`,
-              boxShadow: `0 0 20px ${activeTheme.primaryHex}77`,
-            }}
-          />
-          {!reducedMotion && (
-            <div
-              className="absolute inset-x-0 top-0 h-[2px]"
-              style={{
-                background: `linear-gradient(90deg, transparent 0%, ${activeTheme.primaryHex}26 28%, ${activeTheme.energyHex}AA 50%, ${activeTheme.primaryHex}26 72%, transparent 100%)`,
-                boxShadow: `0 0 24px ${activeTheme.primaryHex}66`,
-                animation: 'moshi-ultron-scan 11s linear infinite',
-                willChange: 'transform, opacity',
-              }}
-            />
-          )}
-        </>
+        <AveyloThemeCanvas
+          theme={accentTone}
+          characterState={characterState}
+          amplitude={amplitude}
+          orbIntensity={orbIntensity}
+          reducedMotion={reducedMotion}
+        />
       )}
     </div>
   );

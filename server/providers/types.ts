@@ -187,11 +187,24 @@ export interface FailoverEvent {
   recovered?: boolean;
 }
 
+export interface MaskedProviderKeyInfo {
+  providerId: ProviderId;
+  configured: boolean;
+  source: 'vault' | 'env' | 'none';
+  maskedKey: string | null;
+  updatedAt: number | null;
+  lastVerifiedAt: number | null;
+  lastLatencyMs: number | null;
+  lastError: string | null;
+}
+
 export interface ProvidersStatusSnapshot {
   config: ProviderSystemConfig;
   credentials: Record<CredentialSlotId, MaskedCredentialInfo>;
+  providers: Record<ProviderId, MaskedProviderKeyInfo>;
   health: Record<CredentialSlotId, SlotHealthMetrics>;
   activeBrainSlot: 'primary_brain' | 'secondary_brain' | 'none';
+  activeProviderId: ProviderId | null;
   failoverCount: number;
   recentFailovers: FailoverEvent[];
   catalog: ProviderMetadata[];

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { connectionManager } from '../../services/connectionManager';
 import { Activity, RefreshCw } from 'lucide-react';
 import type { IshaDiagnosticEvent, IshaLatencyMetrics } from '../../types/isha';
 
@@ -38,7 +39,12 @@ export const IshaDiagnosticsScreen: React.FC<IshaDiagnosticsScreenProps> = ({
     setChecking(true);
     setHealthError(null);
     try {
-      const res = await fetch('/api/health');
+      const healthUrl = connectionManager.resolveApiUrl('/api/health');
+      if (!healthUrl) {
+        setHealthError('Standalone Android mode (direct provider APIs active — no server required)');
+        return;
+      }
+      const res = await fetch(healthUrl);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setHealth((await res.json()) as HealthResponse);
     } catch (err) {

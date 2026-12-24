@@ -56,6 +56,7 @@ class MoshiNativeBridge(
     private val onStopLiveSession: () -> Unit
 ) {
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val nativeProviderClient = com.moshi.app.ai.NativeProviderClient()
 
     @JavascriptInterface
     fun getState(): String {
@@ -227,6 +228,161 @@ class MoshiNativeBridge(
     fun clearKey(): String {
         val cleared = credentialStore.clear()
         return JSONObject().put("ok", cleared).toString()
+    }
+
+    @JavascriptInterface
+    fun saveProviderKey(providerId: String?, rawKey: String?): String {
+        val pid = providerId?.trim()?.lowercase().orEmpty()
+        val key = rawKey?.trim().orEmpty()
+        if (pid !in KeystoreCredentialStore.SUPPORTED_PROVIDERS) {
+            return errorJson("INVALID_PROVIDER", "Unsupported provider: $pid")
+        }
+        if (!key.matches(KeystoreCredentialStore.KEY_PATTERN)) {
+            return errorJson("KEY_FORMAT_INVALID", "Enter a valid API key without spaces.")
+        }
+        return try {
+            credentialStore.saveProviderKey(pid, key)
+            JSONObject()
+                .put("ok", true)
+                .put("providerId", pid)
+                .put("providers", credentialStore.getAllProviderMetadataJson())
+                .toString()
+        } catch (e: Exception) {
+            errorJson("KEYSTORE_WRITE_FAILED", e.message ?: "Failed to store encrypted API key.")
+        }
+    }
+
+    @JavascriptInterface
+    fun removeProviderKey(providerId: String?): String {
+        val pid = providerId?.trim()?.lowercase().orEmpty()
+        if (pid !in KeystoreCredentialStore.SUPPORTED_PROVIDERS) {
+            return errorJson("INVALID_PROVIDER", "Unsupported provider: $pid")
+        }
+        val cleared = credentialStore.clearProviderKey(pid)
+        return JSONObject()
+            .put("ok", cleared)
+            .put("providerId", pid)
+            .put("providers", credentialStore.getAllProviderMetadataJson())
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun getProviderStatuses(): String {
+        return JSONObject()
+            .put("ok", true)
+            .put("storage", "android_keystore")
+            .put("providers", credentialStore.getAllProviderMetadataJson())
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun testProviderConnection(providerId: String?, model: String?): String {
+        val pid = providerId?.trim()?.lowercase().orEmpty()
+        if (pid !in KeystoreCredentialStore.SUPPORTED_PROVIDERS) {
+            return errorJson("INVALID_PROVIDER", "Unsupported provider: $pid")
+        }
+        val read = credentialStore.readProviderKey(pid)
+        if (read !is KeystoreCredentialStore.ReadResult.Present) {
+            val code = if (read is KeystoreCredentialStore.ReadResult.Corrupted) "KEY_CORRUPTED" else "MISSING_KEY"
+            val msg = if (read is KeystoreCredentialStore.ReadResult.Corrupted) read.reason else "No API key stored for $pid."
+            return errorJson(code, msg)
+        }
+        val requestId = UUID.randomUUID().toString().take(12)
+        ioExecutor.execute {
+            val res = nativeProviderClient.testConnection(pid, read.apiKey, model)
+            credentialStore.recordProviderProbe(pid, res.ok, res.latencyMs, if (res.ok) null else res.message)
+            emitEvent(
+                "onProviderTestResult",
+                JSONObject()
+                    .put("requestId", requestId)
+                    .put("ok", res.ok)
+                    .put("providerId", pid)
+                    .put("model", res.model)
+                    .put("latencyMs", res.latencyMs)
+                    .put("code", res.code)
+                    .put("message", res.message)
+                    .put("providers", credentialStore.getAllProviderMetadataJson())
+            )
+        }
+        return JSONObject().put("ok", true).put("pending", true).put("requestId", requestId).toString()
+    }
+
+    @JavascriptInterface
+    fun sendMultiBrainChat(requestId: String?, payloadJson: String?): String {
+        val reqId = requestId?.trim().orEmpty()
+        if (!reqId.matches(ACTION_ID_PATTERN)) {
+            return errorJson("INVALID_REQUEST_ID", "Invalid chat request ID.")
+        }
+        val parsed = try {
+            JSONObject(payloadJson.orEmpty())
+        } catch (_: Exception) {
+            return errorJson("INVALID_PAYLOAD", "Malformed multi-brain chat payload.")
+        }
+        val message = parsed.optString("message").trim()
+        if (message.isEmpty() || message.length > 4000) {
+            return errorJson("INVALID_MESSAGE", "Message must be between 1 and 4000 characters.")
+        }
+        val systemPrompt = parsed.optString("systemPrompt")
+        val priorityArr = parsed.optJSONArray("priority")
+        val order = mutableListOf<String>()
+        if (priorityArr != null) {
+            for (i in 0 until priorityArr.length()) {
+                val p = priorityArr.optString(i).trim().lowercase()
+                if (p in KeystoreCredentialStore.SUPPORTED_PROVIDERS && p !in order) order.add(p)
+            }
+        }
+        if (order.isEmpty()) {
+            order.addAll(listOf("groq", "openrouter", "gemini", "openai", "anthropic", "xai_grok", "deepseek", "mistral"))
+        }
+        val histList = mutableListOf<Pair<String, String>>()
+        val histArr = parsed.optJSONArray("history")
+        if (histArr != null) {
+            for (i in 0 until histArr.length()) {
+                val item = histArr.optJSONObject(i) ?: continue
+                val role = if (item.optBoolean("isUser", false) || item.optString("role") == "user") "user" else "assistant"
+                val text = item.optString("text").trim()
+                if (text.isNotEmpty()) histList.add(Pair(role, text))
+            }
+        }
+        histList.add(Pair("user", message))
+
+        val modelOverrides = parsed.optJSONObject("models")
+        ioExecutor.execute {
+            val errors = mutableListOf<String>()
+            for (pid in order) {
+                val read = credentialStore.readProviderKey(pid)
+                if (read !is KeystoreCredentialStore.ReadResult.Present) continue
+                val overrideModel = modelOverrides?.optString(pid)?.takeIf { it.isNotBlank() }
+                val res = nativeProviderClient.chat(pid, read.apiKey, overrideModel, systemPrompt, histList)
+                if (res.ok && res.text.isNotBlank()) {
+                    emitEvent(
+                        "onNativeChatResult",
+                        JSONObject()
+                            .put("requestId", reqId)
+                            .put("ok", true)
+                            .put("providerId", pid)
+                            .put("model", res.model)
+                            .put("latencyMs", res.latencyMs)
+                            .put("text", res.text)
+                    )
+                    return@execute
+                }
+                errors.add("$pid: ${res.message}")
+            }
+            emitEvent(
+                "onNativeChatResult",
+                JSONObject()
+                    .put("requestId", reqId)
+                    .put("ok", false)
+                    .put("code", if (errors.isEmpty()) "NO_PROVIDER_CONFIGURED" else "ALL_PROVIDERS_FAILED")
+                    .put(
+                        "message",
+                        if (errors.isEmpty()) "No AI provider key is configured in Android Keystore. Add Groq or OpenRouter in Configure."
+                        else errors.joinToString(" | ").take(300)
+                    )
+            )
+        }
+        return JSONObject().put("ok", true).put("pending", true).put("requestId", reqId).toString()
     }
 
     @JavascriptInterface

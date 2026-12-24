@@ -16,7 +16,8 @@ export type NativeEventName =
   | 'onVoiceError'
   | 'onMemoriesCleared'
   | 'onAgentUpdate'
-  | 'onNativeChatResult';
+  | 'onNativeChatResult'
+  | 'onProviderTestResult';
 
 export interface MoshiNativeState {
   platform: 'android' | 'web';
@@ -87,6 +88,11 @@ interface RawMoshiNativeInterface {
   configureKey?: (key: string, model: string) => string;
   checkConnection?: (model: string) => string;
   clearKey?: () => string;
+  saveProviderKey?: (providerId: string, key: string) => string;
+  removeProviderKey?: (providerId: string) => string;
+  getProviderStatuses?: () => string;
+  testProviderConnection?: (providerId: string, model: string) => string;
+  sendMultiBrainChat?: (requestId: string, payloadJson: string) => string;
   mintLiveToken?: () => string;
   sendNativeChat?: (requestId: string, payloadJson: string) => string;
   mobileAction?: (id: string, name: string, argsJson: string) => string;
@@ -438,6 +444,84 @@ export function clearNativeApiKey(): BridgeAck {
     return { ok: false, code: 'WEB_HOST', message: 'Clearing Keystore credentials requires Android host.' };
   }
   return parseAck(host.MoshiNative.clearKey(), 'Failed to clear Gemini API key.');
+}
+
+export interface NativeProviderKeyStatus {
+  providerId: string;
+  configured: boolean;
+  source: 'keystore' | 'none';
+  maskedKey: string | null;
+  updatedAt: number | null;
+  lastVerifiedAt: number | null;
+  lastLatencyMs: number | null;
+  lastError: string | null;
+}
+
+export function saveNativeProviderKey(providerId: string, apiKey: string): BridgeAck & {
+  providers?: Record<string, NativeProviderKeyStatus>;
+} {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.saveProviderKey) {
+    return { ok: false, code: 'WEB_HOST', message: 'Android Keystore requires Android host.' };
+  }
+  return parseAck(host.MoshiNative.saveProviderKey(providerId, apiKey), 'Failed to save provider key.') as BridgeAck & {
+    providers?: Record<string, NativeProviderKeyStatus>;
+  };
+}
+
+export function removeNativeProviderKey(providerId: string): BridgeAck & {
+  providers?: Record<string, NativeProviderKeyStatus>;
+} {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.removeProviderKey) {
+    return { ok: false, code: 'WEB_HOST', message: 'Android Keystore requires Android host.' };
+  }
+  return parseAck(host.MoshiNative.removeProviderKey(providerId), 'Failed to remove provider key.') as BridgeAck & {
+    providers?: Record<string, NativeProviderKeyStatus>;
+  };
+}
+
+export function getNativeProviderStatuses(): (BridgeAck & {
+  storage?: string;
+  providers?: Record<string, NativeProviderKeyStatus>;
+}) | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.getProviderStatuses) return null;
+  return parseAck(host.MoshiNative.getProviderStatuses(), 'Failed to load native provider statuses.') as BridgeAck & {
+    storage?: string;
+    providers?: Record<string, NativeProviderKeyStatus>;
+  };
+}
+
+export function testNativeProviderConnection(providerId: string, model = ''): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.testProviderConnection) {
+    return { ok: false, code: 'WEB_HOST', message: 'Native provider test requires Android host.' };
+  }
+  return parseAck(
+    host.MoshiNative.testProviderConnection(providerId, model),
+    'Failed to start provider connection test.'
+  );
+}
+
+export function sendNativeMultiBrainChat(
+  requestId: string,
+  payload: {
+    message: string;
+    systemPrompt?: string;
+    priority?: string[];
+    models?: Record<string, string>;
+    history?: Array<{ isUser?: boolean; role?: string; text: string }>;
+  }
+): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.sendMultiBrainChat) {
+    return { ok: false, code: 'WEB_HOST', message: 'Native multi-brain chat requires Android host.' };
+  }
+  return parseAck(
+    host.MoshiNative.sendMultiBrainChat(requestId, JSON.stringify(payload)),
+    'Failed to start native multi-brain chat.'
+  );
 }
 
 export function openNativeAppSettings(): BridgeAck {

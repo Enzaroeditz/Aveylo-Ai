@@ -97,11 +97,19 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     const providerSnap = failoverRouter.getStatusSnapshot();
+    const geminiReady = Boolean(getGeminiApiKey());
+    const anyProviderReady =
+      geminiReady ||
+      Boolean(credentialVault.resolveProviderKey('groq').key) ||
+      Boolean(credentialVault.resolveProviderKey('openrouter').key) ||
+      Boolean(credentialVault.resolveProviderKey('openai').key) ||
+      Boolean(credentialVault.resolveProviderKey('anthropic').key);
     res.json({
       ok: true,
       app: 'Aveylo',
       version: '1.0.0',
-      hasApiKey: Boolean(getGeminiApiKey()),
+      hasApiKey: geminiReady,
+      hasAnyChatProvider: anyProviderReady,
       model: AI_MODEL_CONFIG.fastModel,
       reasoningModel: AI_MODEL_CONFIG.textModel,
       liveModel: AI_MODEL_CONFIG.liveModel,
@@ -699,12 +707,39 @@ async function startServer() {
     const apiKey = body.apiKey;
     const shareFromSlot = body.shareFromSlot;
 
-    if (!isValidSlotId(slot)) {
-      res.status(400).json({ error: 'Invalid credential slot.', code: 'INVALID_SLOT' });
-      return;
-    }
     if (!isValidProviderId(providerId)) {
       res.status(400).json({ error: 'Invalid AI provider ID.', code: 'INVALID_PROVIDER' });
+      return;
+    }
+
+    // Independent per-provider key storage (no slot reassignment required)
+    if (slot === undefined || slot === null || slot === '') {
+      if (typeof apiKey !== 'string' || !apiKey.trim()) {
+        res.status(400).json({ error: 'Provide an API key to save.', code: 'MISSING_KEY' });
+        return;
+      }
+      if (apiKey.trim().length > 512) {
+        res.status(400).json({ error: 'API key length exceeds limit.', code: 'INVALID_KEY' });
+        return;
+      }
+      try {
+        credentialVault.setProviderKey(providerId, apiKey.trim());
+        failoverRouter.syncHealthBaseline('gemini_voice');
+        failoverRouter.syncHealthBaseline('primary_brain');
+        failoverRouter.syncHealthBaseline('secondary_brain');
+        const snapshot = failoverRouter.getStatusSnapshot();
+        res.json({ ok: true, providerId, provider: snapshot.providers[providerId], status: snapshot });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? redactSecrets(err.message) : 'Failed to store credential.',
+          code: 'CREDENTIAL_SAVE_FAILED',
+        });
+      }
+      return;
+    }
+
+    if (!isValidSlotId(slot)) {
+      res.status(400).json({ error: 'Invalid credential slot.', code: 'INVALID_SLOT' });
       return;
     }
     if (slot === 'gemini_voice' && providerId !== 'gemini') {
@@ -744,6 +779,19 @@ async function startServer() {
         code: 'CREDENTIAL_SAVE_FAILED',
       });
     }
+  });
+
+  app.delete('/api/providers/by-provider/:providerId', (req, res) => {
+    const providerId = req.params.providerId;
+    if (!isValidProviderId(providerId)) {
+      res.status(400).json({ error: 'Invalid provider ID.', code: 'INVALID_PROVIDER' });
+      return;
+    }
+    credentialVault.clearProviderKey(providerId);
+    failoverRouter.syncHealthBaseline('gemini_voice');
+    failoverRouter.syncHealthBaseline('primary_brain');
+    failoverRouter.syncHealthBaseline('secondary_brain');
+    res.json({ ok: true, status: failoverRouter.getStatusSnapshot() });
   });
 
   app.delete('/api/providers/credentials/:slot', (req, res) => {
@@ -855,6 +903,62 @@ async function startServer() {
   app.post('/api/providers/test', chatRateLimiter.middleware, async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const slot = body.slot;
+
+    // Independent per-provider probe (no slot required)
+    if ((slot === undefined || slot === null || slot === '') && isValidProviderId(body.providerId)) {
+      const pid = body.providerId;
+      const model =
+        typeof body.model === 'string' && body.model.trim()
+          ? body.model.trim().slice(0, 120)
+          : PROVIDER_MAP[pid].defaultModel;
+      const keyInfo = credentialVault.resolveProviderKey(pid);
+      if (!keyInfo.key) {
+        res.status(503).json({
+          ok: false,
+          providerId: pid,
+          code: 'MISSING_KEY',
+          error: `${PROVIDER_MAP[pid].displayName} API key is not configured.`,
+          status: failoverRouter.getStatusSnapshot(),
+        });
+        return;
+      }
+      try {
+        const result = await probeProviderConnection({
+          providerId: pid,
+          apiKey: keyInfo.key,
+          model,
+          customEndpoint:
+            pid === 'custom_openai_compat'
+              ? failoverRouter.getConfig().slots.secondary_brain.customEndpoint
+              : undefined,
+        });
+        credentialVault.recordProviderProbe(pid, true, result.latencyMs, null);
+        res.json({
+          ok: true,
+          providerId: pid,
+          latencyMs: result.latencyMs,
+          model: result.model,
+          message: result.message,
+          status: failoverRouter.getStatusSnapshot(),
+        });
+      } catch (err: unknown) {
+        const classified =
+          typeof err === 'object' && err !== null && 'classified' in err
+            ? (err as { classified?: { status?: number; message?: string; code?: string } }).classified
+            : undefined;
+        const msg = redactSecrets(classified?.message || (err instanceof Error ? err.message : 'Connection test failed.'));
+        credentialVault.recordProviderProbe(pid, false, null, msg);
+        res.status(classified?.status ?? 502).json({
+          ok: false,
+          providerId: pid,
+          code: classified?.code ?? 'TEST_FAILED',
+          error: msg,
+          status: failoverRouter.getStatusSnapshot(),
+        });
+      }
+      return;
+    }
+
     if (!isValidSlotId(slot)) {
       res.status(400).json({ error: 'Invalid credential slot.', code: 'INVALID_SLOT' });
       return;
