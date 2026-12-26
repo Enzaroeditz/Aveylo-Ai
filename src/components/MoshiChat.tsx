@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mic, MicOff, Send, Square, Wifi, WifiOff } from 'lucide-react';
+import { Mic, MicOff, Send, Square } from 'lucide-react';
 import {
   ACCENT_TONE_STYLES,
   CHARACTER_STATE_META,
@@ -12,6 +12,18 @@ import type {
   ChatMessage,
   DeviceState,
 } from '../types/moshi';
+import { Wifi, WifiOff, AlertCircle, Settings } from 'lucide-react';
+import {
+  getAssistantStatePresentation,
+  GEMINI_KEY_MISSING_MESSAGE,
+  type AssistantState,
+} from '../state/assistantStateManager';
+import { Wifi, WifiOff, AlertCircle, Settings } from 'lucide-react';
+import {
+  getAssistantStatePresentation,
+  GEMINI_KEY_MISSING_MESSAGE,
+  type AssistantState,
+} from '../state/assistantStateManager';
 import { ChatFeed } from './ChatFeed';
 import { WaveformCanvas } from './WaveformCanvas';
 
@@ -22,6 +34,9 @@ interface MoshiChatProps {
   isActive: boolean;
   isMuted: boolean;
   isOnline: boolean;
+  hasApiKey?: boolean | null;
+  liveSetupComplete?: boolean;
+  assistantState?: AssistantState;
   messages: ChatMessage[];
   textInput: string;
   isSendingText: boolean;
@@ -29,6 +44,7 @@ interface MoshiChatProps {
   accentTone?: AccentTone;
   resolvingConfirmationId?: string | null;
   onConfirmTool?: (confirmationId: string, approved: boolean) => void;
+  onOpenConfigure?: () => void;
   onTextChange: (val: string) => void;
   onSendText: (e: React.FormEvent) => void;
   onToggleMute: () => void;
@@ -45,6 +61,9 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
   isActive,
   isMuted,
   isOnline,
+  hasApiKey,
+  liveSetupComplete = false,
+  assistantState,
   messages,
   textInput,
   isSendingText,
@@ -52,6 +71,7 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
   accentTone = 'crimson',
   resolvingConfirmationId,
   onConfirmTool,
+  onOpenConfigure,
   onTextChange,
   onSendText,
   onToggleMute,
@@ -68,6 +88,22 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
       : theme.primaryHex
   );
 
+  const presentation = assistantState ? getAssistantStatePresentation(assistantState) : null;
+  const badgeText = presentation
+    ? presentation.badgeText
+    : !isOnline
+      ? 'OFFLINE'
+      : hasApiKey === false
+        ? 'KEY NEEDED'
+        : liveSetupComplete
+          ? 'LIVE'
+          : 'READY';
+  const isVerifiedLive = presentation ? presentation.isLiveVerified : isOnline && liveSetupComplete;
+  const isConfigRequired =
+    assistantState === 'CONFIGURATION_REQUIRED' ||
+    hasApiKey === false ||
+    statusText.toLowerCase().includes('configure your gemini api key');
+
   return (
     <div
       className="w-full max-w-4xl mx-auto px-4 sm:px-6 pt-3 md:py-5 h-[calc(100dvh-3.5rem)] flex flex-col gap-3"
@@ -82,30 +118,58 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
           >
             VOICE &amp; COMMS
           </h1>
-          <p className="text-[11px] text-[var(--moshi-muted)] truncate mt-0.5">
+          <p className="text-[11px] text-[var(--moshi-muted)] mt-0.5 break-words">
             <span className={`tracking-[0.14em] ${meta.textClass}`}>
-              {meta.label}
+              {presentation ? presentation.label : meta.label}
             </span>
-            <span className="mx-1.5 text-[var(--moshi-divider)]" aria-hidden="true">
-              /
-            </span>
-            <span>{statusText}</span>
+            {!isConfigRequired && (
+              <>
+                <span className="mx-1.5 text-[var(--moshi-divider)]" aria-hidden="true">
+                  /
+                </span>
+                <span>{statusText}</span>
+              </>
+            )}
           </p>
         </div>
 
         <span
           className={`inline-flex items-center gap-1.5 text-[10px] tracking-[0.16em] uppercase shrink-0 ${
-            isOnline ? 'text-[var(--moshi-accent)]' : 'aveylo-status-warn'
+            !isOnline || badgeText === 'ERROR' || badgeText === 'KEY NEEDED'
+              ? 'aveylo-status-warn'
+              : isVerifiedLive
+                ? 'text-emerald-400'
+                : 'text-[var(--moshi-accent)]'
           }`}
         >
-          {isOnline ? (
-            <Wifi className="w-3.5 h-3.5" />
-          ) : (
+          {!isOnline ? (
             <WifiOff className="w-3.5 h-3.5" />
+          ) : badgeText === 'ERROR' || badgeText === 'KEY NEEDED' ? (
+            <AlertCircle className="w-3.5 h-3.5" />
+          ) : (
+            <Wifi className="w-3.5 h-3.5" />
           )}
-          <span>{isOnline ? 'LIVE' : 'OFFLINE'}</span>
+          <span>{badgeText}</span>
         </span>
       </header>
+
+      {isConfigRequired && (
+        <div className="shrink-0 moshi-glass-chrome border border-amber-500/45 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[var(--moshi-text)] leading-snug">
+            {GEMINI_KEY_MISSING_MESSAGE}
+          </p>
+          {onOpenConfigure && (
+            <button
+              type="button"
+              onClick={onOpenConfigure}
+              className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-xl bg-amber-500/20 border border-amber-400/60 hover:bg-amber-500/30 text-[11px] tracking-[0.1em] uppercase text-[var(--moshi-text)] cursor-pointer shrink-0"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Open Settings</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Active simulated states strip */}
       {(deviceState.flashlightOn ||

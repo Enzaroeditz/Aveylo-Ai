@@ -112,6 +112,38 @@ class KeystoreCredentialStore(
         )
     }
 
+    fun saveModelPreferences(brainModel: String, liveModel: String): Boolean {
+        val cleanBrain = brainModel.trim().removePrefix("models/").ifBlank { DEFAULT_BRAIN_MODEL }
+        val cleanLive = liveModel.trim().let {
+            if (it.isBlank()) DEFAULT_LIVE_MODEL
+            else if (it.startsWith("models/")) it else "models/$it"
+        }
+        return prefs.edit()
+            .putString(KEY_BRAIN_MODEL, cleanBrain)
+            .putString(KEY_LIVE_MODEL, cleanLive)
+            .commit()
+    }
+
+    fun getBrainModel(): String {
+        val stored = prefs.getString(KEY_BRAIN_MODEL, null)?.trim().orEmpty()
+        return if (stored.isBlank() || stored.contains("gemini-4-") || stored.contains("helium") || stored.contains("hydrogen")) {
+            DEFAULT_BRAIN_MODEL
+        } else {
+            stored.removePrefix("models/")
+        }
+    }
+
+    fun getLiveModel(): String {
+        val stored = prefs.getString(KEY_LIVE_MODEL, null)?.trim().orEmpty()
+        return if (stored.isBlank() || stored.contains("gemini-4-live")) {
+            DEFAULT_LIVE_MODEL
+        } else if (stored.startsWith("models/")) {
+            stored
+        } else {
+            "models/$stored"
+        }
+    }
+
     fun saveProviderKey(providerId: String, rawKey: String): Boolean {
         val safeId = providerId.trim().lowercase()
         require(safeId in SUPPORTED_PROVIDERS) { "Unsupported provider ID: $providerId" }
@@ -263,13 +295,15 @@ class KeystoreCredentialStore(
         private const val KEY_VERIFIED_AT = "keyVerifiedAt"
         private const val KEY_VERIFIED_MODEL = "verifiedModel"
         private const val KEY_ERROR_CODE = "providerErrorCode"
+        private const val KEY_BRAIN_MODEL = "geminiBrainModel"
+        private const val KEY_LIVE_MODEL = "geminiLiveModel"
 
-        // Active provider scope restricted to Google Gemini and OpenAI.
+        const val DEFAULT_BRAIN_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
+
+        // Active provider scope restricted exclusively to Google Gemini.
         // Legacy encrypted keys remain untouched in SharedPreferences during migration.
-        val SUPPORTED_PROVIDERS = setOf(
-            "gemini",
-            "openai"
-        )
+        val SUPPORTED_PROVIDERS = setOf("gemini")
         val KEY_PATTERN = Regex("[A-Za-z0-9._-]{16,400}")
     }
 }

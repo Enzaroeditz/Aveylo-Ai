@@ -57,11 +57,10 @@ class NativeProviderClient {
         val chosenModel = model?.takeIf { it.isNotBlank() } ?: defaultModelFor(id)
         val started = System.currentTimeMillis()
         return try {
-            val request = when (id) {
-                "gemini" -> buildGeminiRequest(apiKey, chosenModel, systemPrompt, messages)
-                "openai" -> buildOpenAiRequest(apiKey, chosenModel, systemPrompt, messages)
-                else -> throw IllegalArgumentException("Unsupported provider: $id (only gemini and openai are supported)")
+            if (id != "gemini") {
+                throw IllegalArgumentException("Only Google Gemini is supported.")
             }
+            val request = buildGeminiRequest(apiKey, chosenModel.removePrefix("models/"), systemPrompt, messages)
             client.newCall(request).execute().use { resp ->
                 val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
                 val body = resp.body?.string().orEmpty()
@@ -77,20 +76,17 @@ class NativeProviderClient {
                     val detail = extractErrorMessage(body).ifBlank { resp.message.ifBlank { "HTTP ${resp.code}" } }
                     return ProviderResult(
                         ok = false,
-                        providerId = id,
+                        providerId = "gemini",
                         model = chosenModel,
                         latencyMs = latency,
                         code = code,
                         message = detail.take(220)
                     )
                 }
-                val text = when (id) {
-                    "gemini" -> extractGeminiText(body)
-                    else -> extractOpenAiText(body)
-                }
+                val text = extractGeminiText(body)
                 ProviderResult(
                     ok = true,
-                    providerId = id,
+                    providerId = "gemini",
                     model = chosenModel,
                     latencyMs = latency,
                     text = text
@@ -107,31 +103,6 @@ class NativeProviderClient {
                 message = (e.message ?: "Network error").take(200)
             )
         }
-    }
-
-    private fun buildOpenAiRequest(
-        apiKey: String,
-        model: String,
-        systemPrompt: String,
-        messages: List<Pair<String, String>>
-    ): Request {
-        val msgArr = JSONArray()
-        if (systemPrompt.isNotBlank()) {
-            msgArr.put(JSONObject().put("role", "system").put("content", systemPrompt))
-        }
-        for ((role, text) in messages) {
-            msgArr.put(JSONObject().put("role", if (role == "assistant") "assistant" else "user").put("content", text))
-        }
-        val payload = JSONObject()
-            .put("model", model)
-            .put("messages", msgArr)
-            .put("max_tokens", 512)
-        return Request.Builder()
-            .url("https://api.openai.com/v1/chat/completions")
-            .header("Authorization", "Bearer $apiKey")
-            .header("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
     }
 
     private fun buildGeminiRequest(
@@ -163,13 +134,6 @@ class NativeProviderClient {
             .build()
     }
 
-    private fun extractOpenAiText(body: String): String = try {
-        JSONObject(body).optJSONArray("choices")?.optJSONObject(0)
-            ?.optJSONObject("message")?.optString("content").orEmpty()
-    } catch (_: Exception) {
-        ""
-    }
-
     private fun extractGeminiText(body: String): String = try {
         JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)
             ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
@@ -190,10 +154,6 @@ class NativeProviderClient {
     }
 
     companion object {
-        fun defaultModelFor(providerId: String): String = when (providerId) {
-            "gemini" -> "gemini-2.5-flash"
-            "openai" -> "gpt-4o-mini"
-            else -> "gemini-2.5-flash"
-        }
+        fun defaultModelFor(providerId: String): String = "gemini-2.5-flash"
     }
 }

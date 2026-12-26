@@ -10,7 +10,12 @@
  *     4) Silent visual completion
  */
 
-import { isAndroidNativeHost, speakNativeText, stopNativeSpeech } from '../bridge/moshiNativeBridge';
+import {
+  isAndroidNativeHost,
+  speakNativeText,
+  stopNativeSpeech,
+  testWelcomeVoiceNative,
+} from '../bridge/moshiNativeBridge';
 import type { StartupGreetingVoice } from '../utils/hologramSettings';
 import {
   getGreetingEnvelopeAmplitude,
@@ -290,15 +295,19 @@ export class StartupAudioEngine {
     this.greetingStartedAt = performance.now();
     this.duckSfx(true);
 
-    // 1. Try optional local bundled WAV recording (zero network)
-    const playedBundled = await this.tryPlayBundledWav();
-    if (playedBundled || this.stopped) return;
-
-    // 2. Android offline native TTS when running inside APK
+    // 1. On Android APK, speak immediately via pre-warmed offline native TTS (zero network/API delay)
     if (isAndroidNativeHost()) {
+      const prefersMale = this.options.greetingVoice !== 'soft_female';
+      if (prefersMale) {
+        const res = testWelcomeVoiceNative(STARTUP_GREETING_TEXT);
+        if (res?.ok) {
+          this.scheduleTimer(() => this.duckSfx(false), 2600);
+          return;
+        }
+      }
       const rate = this.options.greetingVoice === 'deep_male' ? 0.92 : 0.98;
       const ack = speakNativeText(STARTUP_GREETING_TEXT, {
-        language: 'en-IN',
+        language: 'en-US',
         speechRate: rate,
       });
       if (ack.ok) {
@@ -306,6 +315,10 @@ export class StartupAudioEngine {
         return;
       }
     }
+
+    // 2. Try optional local bundled WAV recording (zero network)
+    const playedBundled = await this.tryPlayBundledWav();
+    if (playedBundled || this.stopped) return;
 
     // 3. Browser SpeechSynthesis offline fallback with natural pause
     this.playWebSpeechGreeting();

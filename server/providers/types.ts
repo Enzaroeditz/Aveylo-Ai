@@ -1,6 +1,5 @@
 export type ProviderId =
-  | 'gemini'
-  | 'openai';
+  | 'gemini';
 
 export type CredentialSlotId =
   | 'gemini_voice'
@@ -210,31 +209,16 @@ export const PROVIDER_CATALOG: ProviderMetadata[] = [
     id: 'gemini',
     displayName: 'Google Gemini',
     shortName: 'Gemini',
-    description: 'Primary Live voice engine and optional reasoning brain.',
+    description: 'Single unified Google Gemini API key for reasoning, agent, memory, and Live voice.',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
     defaultModel: 'gemini-2.5-flash',
-    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-helium', 'gemini-4-hydrogen'],
+    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'],
     envKeyNames: ['GEMINI_API_KEY'],
-    supportsStreaming: true,
-    supportsModelListing: false,
-    requiresCustomUrl: false,
-    protocol: 'gemini_interactions',
-    roleHints: ['voice', 'primary', 'secondary'],
-  },
-  {
-    id: 'openai',
-    displayName: 'OpenAI',
-    shortName: 'OpenAI',
-    description: 'GPT models via OpenAI Chat Completions API (text reasoning only).',
-    defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    suggestedModels: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
-    envKeyNames: ['OPENAI_API_KEY'],
     supportsStreaming: true,
     supportsModelListing: true,
     requiresCustomUrl: false,
-    protocol: 'openai_compat',
-    roleHints: ['primary', 'secondary'],
+    protocol: 'gemini_interactions',
+    roleHints: ['voice', 'primary'],
   },
 ];
 

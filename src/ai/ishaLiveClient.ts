@@ -118,7 +118,7 @@ export class IshaLiveClient {
             this.preSetupAudio = [];
             this.callbacks.onSetupComplete?.({
               connectMs: msg.connectMs ?? 0,
-              model: msg.model ?? 'gemini-4-live',
+              model: msg.model ?? 'models/gemini-2.5-flash-native-audio-preview-12-2025',
               voice: msg.voice ?? config.voice,
             });
             break;

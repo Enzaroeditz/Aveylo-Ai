@@ -247,7 +247,7 @@ public final class GeminiAccess {
         }
         String safeModel = (model != null && model.matches("[A-Za-z0-9._-]{1,100}"))
             ? model
-            : "gemini-4-hydrogen";
+            : "gemini-2.5-flash";
 
         String systemPrompt =
             "You are Aveylo, an autonomous Android screen assistant within the Aveylo app by Aveylo Tech Co.\n"
@@ -311,9 +311,9 @@ public final class GeminiAccess {
                     .put("temperature", 0.2)
             );
 
-        String[] candidatesOrder = "gemini-4-hydrogen".equals(safeModel)
-            ? new String[]{"gemini-4-hydrogen", "gemini-helium"}
-            : new String[]{safeModel, "gemini-4-hydrogen", "gemini-helium"};
+        String[] candidatesOrder = "gemini-2.5-flash".equals(safeModel)
+            ? new String[]{"gemini-2.5-flash", "gemini-2.5-flash-lite"}
+            : new String[]{safeModel, "gemini-2.5-flash", "gemini-2.5-flash-lite"};
 
         Failure lastNotFound = null;
         for (String candidateModel : candidatesOrder) {
@@ -399,7 +399,7 @@ public final class GeminiAccess {
         }
         String safeModel = (model != null && model.matches("[A-Za-z0-9._-]{1,100}"))
             ? model
-            : "gemini-4-hydrogen";
+            : "gemini-2.5-flash";
 
         JSONArray contents = new JSONArray();
         if (history != null) {
@@ -434,9 +434,9 @@ public final class GeminiAccess {
             );
         }
 
-        String[] candidatesOrder = "gemini-4-hydrogen".equals(safeModel)
-            ? new String[]{"gemini-4-hydrogen", "gemini-helium"}
-            : new String[]{safeModel, "gemini-4-hydrogen", "gemini-helium"};
+        String[] candidatesOrder = "gemini-2.5-flash".equals(safeModel)
+            ? new String[]{"gemini-2.5-flash", "gemini-2.5-flash-lite"}
+            : new String[]{safeModel, "gemini-2.5-flash", "gemini-2.5-flash-lite"};
 
         Failure lastNotFound = null;
         for (String candidateModel : candidatesOrder) {
@@ -499,6 +499,120 @@ public final class GeminiAccess {
         throw lastNotFound != null
             ? lastNotFound
             : new Failure("MODEL_UNAVAILABLE", 404, "No supported Gemini text model found for your key.");
+    }
+
+    /**
+     * Fetches official Gemini models via /v1beta/models and categorizes them into
+     * verified Brain (text) and Live Voice (bidirectional audio) arrays.
+     */
+    public JSONObject listModels(String key, ConnectionObserver observer) {
+        JSONObject result = new JSONObject();
+        JSONArray brainModels = new JSONArray();
+        JSONArray liveModels = new JSONArray();
+        String source = "fallback";
+        String warning = "";
+
+        if (key != null && key.matches("[A-Za-z0-9._-]{16,300}")) {
+            HttpsURLConnection connection = null;
+            try {
+                connection = connections.open(new URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"));
+                if (observer != null) observer.opened(connection);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(10_000);
+                connection.setReadTimeout(12_000);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("x-goog-api-key", key);
+                int status = connection.getResponseCode();
+                if (status >= 200 && status < 300) {
+                    JSONObject payload = new JSONObject(read(connection.getInputStream(), 524_288));
+                    JSONArray models = payload.optJSONArray("models");
+                    if (models != null) {
+                        for (int i = 0; i < models.length(); i++) {
+                            JSONObject entry = models.optJSONObject(i);
+                            if (entry == null) continue;
+                            String rawName = entry.optString("name", "").trim();
+                            String cleanId = rawName.startsWith("models/") ? rawName.substring(7) : rawName;
+                            String lower = cleanId.toLowerCase(Locale.ROOT);
+                            if (!lower.startsWith("gemini-")) continue;
+                            String label = entry.optString("displayName", cleanId);
+                            String desc = entry.optString("description", "");
+                            if (desc.length() > 110) desc = desc.substring(0, 110);
+                            JSONArray methods = entry.optJSONArray("supportedGenerationMethods");
+                            boolean bidi = false;
+                            boolean gen = false;
+                            if (methods != null) {
+                                for (int j = 0; j < methods.length(); j++) {
+                                    String m = methods.optString(j, "");
+                                    if ("bidiGenerateContent".equalsIgnoreCase(m)) bidi = true;
+                                    if ("generateContent".equalsIgnoreCase(m)) gen = true;
+                                }
+                            }
+                            if ((bidi || lower.contains("native-audio") || lower.contains("live"))
+                                && (lower.contains("native-audio") || lower.contains("live") || lower.contains("bidi"))) {
+                                liveModels.put(new JSONObject()
+                                    .put("id", "models/" + cleanId)
+                                    .put("label", label)
+                                    .put("description", desc)
+                                    .put("role", "live")
+                                    .put("verified", true));
+                            } else if (gen
+                                && !lower.contains("embedding")
+                                && !lower.contains("imagen")
+                                && !lower.contains("veo")
+                                && !lower.contains("tts")
+                                && !lower.contains("native-audio")) {
+                                brainModels.put(new JSONObject()
+                                    .put("id", cleanId)
+                                    .put("label", label)
+                                    .put("description", desc)
+                                    .put("role", "brain")
+                                    .put("verified", true));
+                            }
+                        }
+                        source = "api";
+                    }
+                } else {
+                    warning = "Gemini model discovery returned HTTP " + status + "; using verified compatibility models.";
+                }
+            } catch (Exception e) {
+                warning = "Could not reach Gemini API for model list; using verified compatibility models.";
+            } finally {
+                if (connection != null) connection.disconnect();
+                if (observer != null) observer.opened(null);
+            }
+        } else {
+            warning = "Save a valid Gemini API key to refresh live models.";
+        }
+
+        try {
+            if (brainModels.length() == 0) {
+                brainModels.put(modelJson("gemini-2.5-flash", "Gemini 2.5 Flash", "Recommended reasoning & chat", "brain"));
+                brainModels.put(modelJson("gemini-2.5-pro", "Gemini 2.5 Pro", "Deep reasoning", "brain"));
+                brainModels.put(modelJson("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "Fast lightweight text", "brain"));
+                brainModels.put(modelJson("gemini-2.0-flash", "Gemini 2.0 Flash", "Compatibility fallback", "brain"));
+            }
+            if (liveModels.length() == 0) {
+                liveModels.put(modelJson("models/gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Native Audio (Dec 2025)", "Recommended real-time voice", "live"));
+                liveModels.put(modelJson("models/gemini-2.5-flash-native-audio-preview-09-2025", "Gemini 2.5 Flash Native Audio (Sep 2025)", "Alternative Live audio", "live"));
+                liveModels.put(modelJson("models/gemini-2.5-flash-native-audio-latest", "Gemini 2.5 Flash Native Audio (Latest)", "Latest Live audio alias", "live"));
+            }
+            result.put("brainModels", brainModels);
+            result.put("liveModels", liveModels);
+            result.put("source", source);
+            if (!warning.isEmpty()) result.put("warning", warning);
+        } catch (JSONException ignored) {
+        }
+        return result;
+    }
+
+    private static JSONObject modelJson(String id, String label, String description, String role) throws JSONException {
+        return new JSONObject()
+            .put("id", id)
+            .put("label", label)
+            .put("description", description)
+            .put("role", role)
+            .put("verified", true);
     }
 
     private static String read(InputStream input, int limit) throws IOException {

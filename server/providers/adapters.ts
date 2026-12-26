@@ -620,7 +620,7 @@ async function callGeminiBrain(req: BrainRequest, ctx: AdapterCallContext): Prom
     if (wantsStream) {
       const streamOp = (async () => {
         const stream = await client.interactions.create({
-          model: ctx.model || 'gemini-helium',
+          model: ctx.model || 'gemini-2.5-flash',
           system_instruction: req.systemPrompt || undefined,
           input,
           generation_config: {
@@ -663,7 +663,7 @@ async function callGeminiBrain(req: BrainRequest, ctx: AdapterCallContext): Prom
       return {
         text: fullText,
         providerId: 'gemini',
-        model: ctx.model || 'gemini-helium',
+        model: ctx.model || 'gemini-2.5-flash',
         latencyMs: Date.now() - startedAt,
         firstTokenMs,
       };
@@ -671,7 +671,7 @@ async function callGeminiBrain(req: BrainRequest, ctx: AdapterCallContext): Prom
 
     const interaction = await Promise.race([
       client.interactions.create({
-        model: ctx.model || 'gemini-helium',
+        model: ctx.model || 'gemini-2.5-flash',
         system_instruction: req.systemPrompt || undefined,
         input,
         generation_config: {
@@ -701,7 +701,7 @@ async function callGeminiBrain(req: BrainRequest, ctx: AdapterCallContext): Prom
     return {
       text,
       providerId: 'gemini',
-      model: ctx.model || 'gemini-helium',
+      model: ctx.model || 'gemini-2.5-flash',
       latencyMs: Date.now() - startedAt,
     };
   } catch (err: unknown) {

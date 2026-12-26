@@ -15,9 +15,9 @@ import type {
 } from '../src/types/moshi';
 
 export const AI_MODEL_CONFIG = {
-  textModel: 'gemini-4-hydrogen',
-  fastModel: 'gemini-helium',
-  liveModel: 'gemini-4-live',
+  textModel: 'gemini-2.5-flash',
+  fastModel: 'gemini-2.5-flash-lite',
+  liveModel: 'models/gemini-2.5-flash-native-audio-preview-12-2025',
   chatTimeoutMs: 25_000,
   maxToolRounds: 3,
   maxMessageChars: 4000,

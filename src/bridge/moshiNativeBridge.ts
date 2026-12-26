@@ -17,7 +17,9 @@ export type NativeEventName =
   | 'onMemoriesCleared'
   | 'onAgentUpdate'
   | 'onNativeChatResult'
-  | 'onProviderTestResult';
+  | 'onProviderTestResult'
+  | 'onTtsEvent'
+  | 'onSpeechFallbackEvent';
 
 export interface MoshiNativeState {
   platform: 'android' | 'web';
@@ -28,6 +30,14 @@ export interface MoshiNativeState {
   nativeVoiceActive?: boolean;
   nativeVoiceSetupComplete?: boolean;
   overlayVisible: boolean;
+  brainModel?: string;
+  liveModel?: string;
+  apiKeyConfigured?: boolean;
+  maskedApiKey?: string;
+  brainModel?: string;
+  liveModel?: string;
+  apiKeyConfigured?: boolean;
+  maskedApiKey?: string;
   credential: {
     isConfigured: boolean;
     isVerified: boolean;
@@ -106,6 +116,17 @@ interface RawMoshiNativeInterface {
   interruptNativeVoice?: () => string;
   speakNativeText?: (text: string, language: string, speechRate: number) => string;
   stopNativeSpeech?: () => string;
+  getGeminiConfig?: () => string;
+  saveGeminiConfig?: (brainModel: string, liveModel: string) => string;
+  listGeminiModels?: () => string;
+  getVoiceDiagnostics?: () => string;
+  testSpeaker?: () => string;
+  testMicrophone?: (durationMs: number) => string;
+  testWelcomeVoice?: (text: string) => string;
+  restartVoiceEngine?: () => string;
+  reconnectGeminiLive?: () => string;
+  startSpeechFallback?: (languageTag: string) => string;
+  stopSpeechFallback?: () => string;
   parseOfflineCommand?: (text: string) => string;
   executeParsedCommand?: (id: string, text: string) => string;
   listNativeMemories?: () => string;
@@ -422,7 +443,7 @@ export function saveMoshiPrefsToNative(prefsJson: string): BridgeAck {
   return parseAck(host.MoshiNative.saveMoshiPrefsNative(prefsJson), 'Failed to persist moshi_prefs natively.');
 }
 
-export function configureNativeApiKey(apiKey: string, model = 'gemini-4-hydrogen'): BridgeAck {
+export function configureNativeApiKey(apiKey: string, model = 'gemini-2.5-flash'): BridgeAck {
   const host = getHostWindow();
   if (!host?.MoshiNative?.configureKey) {
     return { ok: false, code: 'WEB_HOST', message: 'Android Keystore storage requires Android host.' };
@@ -430,7 +451,7 @@ export function configureNativeApiKey(apiKey: string, model = 'gemini-4-hydrogen
   return parseAck(host.MoshiNative.configureKey(apiKey, model), 'Failed to store Gemini API key.');
 }
 
-export function checkNativeConnection(model = 'gemini-4-hydrogen'): BridgeAck {
+export function checkNativeConnection(model = 'gemini-2.5-flash'): BridgeAck {
   const host = getHostWindow();
   if (!host?.MoshiNative?.checkConnection) {
     return { ok: false, code: 'WEB_HOST', message: 'Connection check requires Android host.' };
@@ -659,4 +680,248 @@ export function getNativeAutonomousTaskState(): AutonomousAgentState | null {
   } catch {
     return null;
   }
+}
+
+export function getGeminiConfigNative(): {
+  ok: boolean;
+  brainModel?: string;
+  liveModel?: string;
+  configured?: boolean;
+} | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.getGeminiConfig) return null;
+  try {
+    return JSON.parse(host.MoshiNative.getGeminiConfig());
+  } catch {
+    return null;
+  }
+}
+
+export function saveGeminiConfigNative(brainModel: string, liveModel: string): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.saveGeminiConfig) {
+    return { ok: false, code: 'WEB_HOST', message: 'Native config requires Android host.' };
+  }
+  return parseAck(host.MoshiNative.saveGeminiConfig(brainModel, liveModel), 'Failed to save Gemini config.');
+}
+
+export function listGeminiModelsNative(): {
+  brainModels: Array<{ id: string; label: string; description: string; role: 'brain' | 'live'; verified: boolean }>;
+  liveModels: Array<{ id: string; label: string; description: string; role: 'brain' | 'live'; verified: boolean }>;
+  source: 'api' | 'fallback';
+  warning?: string;
+} | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.listGeminiModels) return null;
+  try {
+    return JSON.parse(host.MoshiNative.listGeminiModels());
+  } catch {
+    return null;
+  }
+}
+
+export function getVoiceDiagnosticsNative(): Record<string, unknown> | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.getVoiceDiagnostics) return null;
+  try {
+    return JSON.parse(host.MoshiNative.getVoiceDiagnostics()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export function testSpeakerNative(): { ok: boolean; message?: string } | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.testSpeaker) return null;
+  try {
+    return JSON.parse(host.MoshiNative.testSpeaker());
+  } catch {
+    return null;
+  }
+}
+
+export function testMicrophoneNative(durationMs = 1000): {
+  ok: boolean;
+  message?: string;
+  rms?: number;
+  frames?: number;
+} | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.testMicrophone) return null;
+  try {
+    return JSON.parse(host.MoshiNative.testMicrophone(durationMs));
+  } catch {
+    return null;
+  }
+}
+
+export function testWelcomeVoiceNative(text = 'Welcome sir, how can I help you?'): {
+  ok: boolean;
+  message?: string;
+} | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.testWelcomeVoice) return null;
+  try {
+    return JSON.parse(host.MoshiNative.testWelcomeVoice(text));
+  } catch {
+    return null;
+  }
+}
+
+export function restartVoiceEngineNative(): { ok: boolean; message?: string } | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.restartVoiceEngine) return null;
+  try {
+    return JSON.parse(host.MoshiNative.restartVoiceEngine());
+  } catch {
+    return null;
+  }
+}
+
+export function reconnectGeminiLiveNative(): { ok: boolean; message?: string } | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.reconnectGeminiLive) return null;
+  try {
+    return JSON.parse(host.MoshiNative.reconnectGeminiLive());
+  } catch {
+    return null;
+  }
+}
+
+export function startSpeechFallbackNative(languageTag = 'en-IN'): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.startSpeechFallback) {
+    return { ok: false, code: 'WEB_HOST', message: 'Speech fallback requires Android host.' };
+  }
+  return parseAck(host.MoshiNative.startSpeechFallback(languageTag), 'Failed to start Speech fallback.');
+}
+
+export function stopSpeechFallbackNative(): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.stopSpeechFallback) {
+    return { ok: false, code: 'WEB_HOST', message: 'Speech fallback requires Android host.' };
+  }
+  return parseAck(host.MoshiNative.stopSpeechFallback(), 'Failed to stop Speech fallback.');
+}
+
+export function getGeminiConfigNative(): {
+  ok: boolean;
+  brainModel?: string;
+  liveModel?: string;
+  configured?: boolean;
+} | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.getGeminiConfig) return null;
+  try {
+    return JSON.parse(host.MoshiNative.getGeminiConfig());
+  } catch {
+    return null;
+  }
+}
+
+export function saveGeminiConfigNative(brainModel: string, liveModel: string): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.saveGeminiConfig) {
+    return { ok: false, code: 'WEB_HOST', message: 'Native config requires Android host.' };
+  }
+  return parseAck(host.MoshiNative.saveGeminiConfig(brainModel, liveModel), 'Failed to save Gemini config.');
+}
+
+export function listGeminiModelsNative(): {
+  brainModels: Array<{ id: string; label: string; description: string; role: 'brain' | 'live'; verified: boolean }>;
+  liveModels: Array<{ id: string; label: string; description: string; role: 'brain' | 'live'; verified: boolean }>;
+  source: 'api' | 'fallback';
+  warning?: string;
+} | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.listGeminiModels) return null;
+  try {
+    return JSON.parse(host.MoshiNative.listGeminiModels());
+  } catch {
+    return null;
+  }
+}
+
+export function getVoiceDiagnosticsNative(): Record<string, unknown> | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.getVoiceDiagnostics) return null;
+  try {
+    return JSON.parse(host.MoshiNative.getVoiceDiagnostics()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export function testSpeakerNative(): { ok: boolean; message?: string } | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.testSpeaker) return null;
+  try {
+    return JSON.parse(host.MoshiNative.testSpeaker());
+  } catch {
+    return null;
+  }
+}
+
+export function testMicrophoneNative(durationMs = 1000): {
+  ok: boolean;
+  message?: string;
+  rms?: number;
+  frames?: number;
+} | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.testMicrophone) return null;
+  try {
+    return JSON.parse(host.MoshiNative.testMicrophone(durationMs));
+  } catch {
+    return null;
+  }
+}
+
+export function testWelcomeVoiceNative(text = 'Welcome sir, how can I help you?'): {
+  ok: boolean;
+  message?: string;
+} | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.testWelcomeVoice) return null;
+  try {
+    return JSON.parse(host.MoshiNative.testWelcomeVoice(text));
+  } catch {
+    return null;
+  }
+}
+
+export function restartVoiceEngineNative(): { ok: boolean; message?: string } | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.restartVoiceEngine) return null;
+  try {
+    return JSON.parse(host.MoshiNative.restartVoiceEngine());
+  } catch {
+    return null;
+  }
+}
+
+export function reconnectGeminiLiveNative(): { ok: boolean; message?: string } | null {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.reconnectGeminiLive) return null;
+  try {
+    return JSON.parse(host.MoshiNative.reconnectGeminiLive());
+  } catch {
+    return null;
+  }
+}
+
+export function startSpeechFallbackNative(languageTag = 'en-IN'): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.startSpeechFallback) {
+    return { ok: false, code: 'WEB_HOST', message: 'Speech fallback requires Android host.' };
+  }
+  return parseAck(host.MoshiNative.startSpeechFallback(languageTag), 'Failed to start Speech fallback.');
+}
+
+export function stopSpeechFallbackNative(): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.stopSpeechFallback) {
+    return { ok: false, code: 'WEB_HOST', message: 'Speech fallback requires Android host.' };
+  }
+  return parseAck(host.MoshiNative.stopSpeechFallback(), 'Failed to stop Speech fallback.');
 }

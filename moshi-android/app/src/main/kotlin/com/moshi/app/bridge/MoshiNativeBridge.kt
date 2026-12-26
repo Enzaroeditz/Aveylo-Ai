@@ -57,6 +57,18 @@ class MoshiNativeBridge(
 ) {
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val nativeProviderClient = com.moshi.app.ai.NativeProviderClient()
+    private val speechFallback = com.moshi.app.voice.NativeSpeechFallback(activity) { type, payload ->
+        emitEvent(
+            "onSpeechFallbackEvent",
+            JSONObject().put("type", type).put("text", payload)
+        )
+    }
+    private val speechFallback = com.moshi.app.voice.NativeSpeechFallback(activity) { type, payload ->
+        emitEvent(
+            "onSpeechFallbackEvent",
+            JSONObject().put("type", type).put("text", payload)
+        )
+    }
 
     @JavascriptInterface
     fun getState(): String {
@@ -72,6 +84,14 @@ class MoshiNativeBridge(
             .put("nativeVoiceActive", voiceOrchestrator.isSessionActive)
             .put("nativeVoiceSetupComplete", voiceOrchestrator.isSetupComplete)
             .put("overlayVisible", LiveVoiceService.overlayVisible)
+            .put("brainModel", credentialStore.getBrainModel())
+            .put("liveModel", credentialStore.getLiveModel())
+            .put("apiKeyConfigured", credMeta.isConfigured)
+            .put("maskedApiKey", credentialStore.getAllProviderMetadataJson().optJSONObject("gemini")?.optString("maskedKey").orEmpty())
+            .put("brainModel", credentialStore.getBrainModel())
+            .put("liveModel", credentialStore.getLiveModel())
+            .put("apiKeyConfigured", credMeta.isConfigured)
+            .put("maskedApiKey", credentialStore.getAllProviderMetadataJson().optJSONObject("gemini")?.optString("maskedKey").orEmpty())
             .put(
                 "credential",
                 JSONObject()
@@ -332,7 +352,7 @@ class MoshiNativeBridge(
             }
         }
         if (order.isEmpty()) {
-            order.addAll(listOf("gemini", "openai"))
+            order.add("gemini")
         }
         val histList = mutableListOf<Pair<String, String>>()
         val histArr = parsed.optJSONArray("history")
@@ -377,7 +397,7 @@ class MoshiNativeBridge(
                     .put("code", if (errors.isEmpty()) "NO_PROVIDER_CONFIGURED" else "ALL_PROVIDERS_FAILED")
                     .put(
                         "message",
-                        if (errors.isEmpty()) "No AI provider key is configured in Android Keystore. Add Google Gemini or OpenAI in Configure."
+                        if (errors.isEmpty()) "Please configure your Gemini API key in Settings."
                         else errors.joinToString(" | ").take(300)
                     )
             )
@@ -453,11 +473,11 @@ class MoshiNativeBridge(
             val msg = if (read is KeystoreCredentialStore.ReadResult.Corrupted) {
                 read.reason
             } else {
-                "Add your Gemini API key in Config → Android Native Bridge first."
+                "Please configure your Gemini API key in Settings."
             }
             return errorJson(code, msg)
         }
-        val model = parsed.optString("model").trim().ifEmpty { activeModelProvider() }
+        val model = parsed.optString("model").trim().ifEmpty { credentialStore.getBrainModel() }
         val systemPrompt = parsed.optString("systemPrompt")
         val history = parsed.optJSONArray("history")
 
@@ -559,7 +579,7 @@ class MoshiNativeBridge(
         }
         val config = LiveSessionConfig(
             modelId = parsed.optString("modelId")
-                .ifBlank { "models/gemini-2.5-flash-native-audio-preview-09-2025" }
+                .ifBlank { credentialStore.getLiveModel() }
                 .take(120),
             voiceName = parsed.optString("voiceName").ifBlank { "Leda" }.take(32),
             voiceStyle = parsed.optString("voiceStyle").ifBlank { "vtuber" }.take(24),
@@ -621,6 +641,188 @@ class MoshiNativeBridge(
     @JavascriptInterface
     fun stopNativeSpeech(): String {
         ttsSpeaker.stop()
+        return JSONObject().put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun getGeminiConfig(): String {
+        return JSONObject()
+            .put("ok", true)
+            .put("brainModel", credentialStore.getBrainModel())
+            .put("liveModel", credentialStore.getLiveModel())
+            .put("configured", credentialStore.metadata(credentialStore.getBrainModel()).isConfigured)
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun saveGeminiConfig(brainModel: String?, liveModel: String?): String {
+        val ok = credentialStore.saveModelPreferences(
+            brainModel.orEmpty(),
+            liveModel.orEmpty()
+        )
+        return JSONObject()
+            .put("ok", ok)
+            .put("brainModel", credentialStore.getBrainModel())
+            .put("liveModel", credentialStore.getLiveModel())
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun listGeminiModels(): String {
+        val key = (credentialStore.readApiKey() as? KeystoreCredentialStore.ReadResult.Present)?.apiKey
+        return geminiAccess.listModels(key, null).toString()
+    }
+
+    @JavascriptInterface
+    fun getVoiceDiagnostics(): String {
+        val diag = voiceOrchestrator.getDiagnosticsJson()
+        val tts = ttsSpeaker.getStatusJson()
+        return diag
+            .put("micPermission", if (hasPermission(Manifest.permission.RECORD_AUDIO)) "granted" else "denied")
+            .put("ttsStatus", if (tts.optBoolean("initialized", false)) "ready" else if (tts.optString("lastError").isNotEmpty()) "error" else "initializing")
+            .put("ttsVoice", tts.optString("voice"))
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun testSpeaker(): String = voiceOrchestrator.runSpeakerSelfTest().toString()
+
+    @JavascriptInterface
+    fun testMicrophone(durationMs: Int): String =
+        voiceOrchestrator.runMicSelfTest(durationMs.toLong().coerceIn(300L, 2500L)).toString()
+
+    @JavascriptInterface
+    fun testWelcomeVoice(text: String?): String {
+        val greeting = text?.trim().orEmpty().ifEmpty { "Welcome sir, how can I help you?" }
+        val ok = ttsSpeaker.speak(greeting, "en", 0.94f, preferMale = true)
+        return JSONObject()
+            .put("ok", ok)
+            .put("message", if (ok) "Queued offline welcome greeting." else "Offline TTS engine unavailable.")
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun restartVoiceEngine(): String {
+        val ok = voiceOrchestrator.restart()
+        return JSONObject()
+            .put("ok", ok)
+            .put("message", if (ok) "Voice engine restarted." else "Could not restart voice engine.")
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun reconnectGeminiLive(): String {
+        val ok = voiceOrchestrator.reconnectLive()
+        return JSONObject()
+            .put("ok", ok)
+            .put("message", if (ok) "Gemini Live reconnect requested." else "Could not reconnect Gemini Live.")
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun startSpeechFallback(languageTag: String?): String {
+        // Strictly mutually exclusive with AudioRecord capture.
+        if (voiceOrchestrator.isSessionActive) {
+            voiceOrchestrator.stop()
+        }
+        val ok = speechFallback.start(languageTag?.trim().orEmpty().ifEmpty { "en-IN" })
+        return JSONObject().put("ok", ok).toString()
+    }
+
+    @JavascriptInterface
+    fun stopSpeechFallback(): String {
+        speechFallback.stop()
+        return JSONObject().put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun getGeminiConfig(): String {
+        return JSONObject()
+            .put("ok", true)
+            .put("brainModel", credentialStore.getBrainModel())
+            .put("liveModel", credentialStore.getLiveModel())
+            .put("configured", credentialStore.metadata(credentialStore.getBrainModel()).isConfigured)
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun saveGeminiConfig(brainModel: String?, liveModel: String?): String {
+        val ok = credentialStore.saveModelPreferences(
+            brainModel.orEmpty(),
+            liveModel.orEmpty()
+        )
+        return JSONObject()
+            .put("ok", ok)
+            .put("brainModel", credentialStore.getBrainModel())
+            .put("liveModel", credentialStore.getLiveModel())
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun listGeminiModels(): String {
+        val key = (credentialStore.readApiKey() as? KeystoreCredentialStore.ReadResult.Present)?.apiKey
+        return geminiAccess.listModels(key, null).toString()
+    }
+
+    @JavascriptInterface
+    fun getVoiceDiagnostics(): String {
+        val diag = voiceOrchestrator.getDiagnosticsJson()
+        val tts = ttsSpeaker.getStatusJson()
+        return diag
+            .put("micPermission", if (hasPermission(Manifest.permission.RECORD_AUDIO)) "granted" else "denied")
+            .put("ttsStatus", if (tts.optBoolean("initialized", false)) "ready" else if (tts.optString("lastError").isNotEmpty()) "error" else "initializing")
+            .put("ttsVoice", tts.optString("voice"))
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun testSpeaker(): String = voiceOrchestrator.runSpeakerSelfTest().toString()
+
+    @JavascriptInterface
+    fun testMicrophone(durationMs: Int): String =
+        voiceOrchestrator.runMicSelfTest(durationMs.toLong().coerceIn(300L, 2500L)).toString()
+
+    @JavascriptInterface
+    fun testWelcomeVoice(text: String?): String {
+        val greeting = text?.trim().orEmpty().ifEmpty { "Welcome sir, how can I help you?" }
+        val ok = ttsSpeaker.speak(greeting, "en", 0.94f, preferMale = true)
+        return JSONObject()
+            .put("ok", ok)
+            .put("message", if (ok) "Queued offline welcome greeting." else "Offline TTS engine unavailable.")
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun restartVoiceEngine(): String {
+        val ok = voiceOrchestrator.restart()
+        return JSONObject()
+            .put("ok", ok)
+            .put("message", if (ok) "Voice engine restarted." else "Could not restart voice engine.")
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun reconnectGeminiLive(): String {
+        val ok = voiceOrchestrator.reconnectLive()
+        return JSONObject()
+            .put("ok", ok)
+            .put("message", if (ok) "Gemini Live reconnect requested." else "Could not reconnect Gemini Live.")
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun startSpeechFallback(languageTag: String?): String {
+        // Strictly mutually exclusive with AudioRecord capture.
+        if (voiceOrchestrator.isSessionActive) {
+            voiceOrchestrator.stop()
+        }
+        val ok = speechFallback.start(languageTag?.trim().orEmpty().ifEmpty { "en-IN" })
+        return JSONObject().put("ok", ok).toString()
+    }
+
+    @JavascriptInterface
+    fun stopSpeechFallback(): String {
+        speechFallback.stop()
         return JSONObject().put("ok", true).toString()
     }
 
@@ -870,6 +1072,7 @@ class MoshiNativeBridge(
     }
 
     fun shutdown() {
+        speechFallback.stop()
         screenAgent.shutdown()
         ioExecutor.shutdownNow()
     }

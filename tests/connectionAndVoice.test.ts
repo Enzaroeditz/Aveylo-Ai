@@ -87,11 +87,12 @@ test('voice error classifier halts infinite retries on permanent failures and of
   assert.equal(sm.getState(), 'LISTENING');
 });
 
-test('failoverRouter defaults to Gemini primary and OpenAI secondary', () => {
+test('failoverRouter defaults to Gemini primary and disabled Gemini backup slot', () => {
   const router = new ProviderFailoverRouter();
   const cfg = router.getConfig();
   assert.equal(cfg.slots.primary_brain.providerId, 'gemini');
-  assert.equal(cfg.slots.secondary_brain.providerId, 'openai');
+  assert.equal(cfg.slots.secondary_brain.providerId, 'gemini');
+  assert.equal(cfg.slots.secondary_brain.enabled, false);
   assert.equal(cfg.slots.gemini_voice.providerId, 'gemini');
 });
 

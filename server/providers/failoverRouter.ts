@@ -54,11 +54,11 @@ const DEFAULT_CONFIG: ProviderSystemConfig = {
       enabled: true,
     },
     secondary_brain: {
-      providerId: 'openai',
-      model: 'gpt-4o-mini',
+      providerId: 'gemini',
+      model: 'gemini-2.5-flash-lite',
       temperature: 0.7,
       timeoutMs: 20_000,
-      enabled: true,
+      enabled: false,
     },
   },
   failover: {
@@ -151,25 +151,7 @@ export class ProviderFailoverRouter {
     }
     this.config.slots[slot] = next;
 
-    // Prevent the same provider from occupying both primary and secondary brain roles
-    if (
-      (slot === 'primary_brain' || slot === 'secondary_brain') &&
-      next.enabled &&
-      next.providerId
-    ) {
-      const otherSlot: CredentialSlotId = slot === 'primary_brain' ? 'secondary_brain' : 'primary_brain';
-      if (this.config.slots[otherSlot].providerId === next.providerId) {
-        const alternate: ProviderId = next.providerId === 'gemini' ? 'openai' : 'gemini';
-        this.config.slots[otherSlot] = {
-          ...this.config.slots[otherSlot],
-          providerId: alternate,
-          model: PROVIDER_MAP[alternate].defaultModel,
-        };
-        this.metrics[otherSlot] = createEmptyMetrics(otherSlot, this.config.slots[otherSlot]);
-        this.latencySamples[otherSlot] = [];
-        this.syncHealthBaseline(otherSlot);
-      }
-    }
+    // Single-provider mode: keep Gemini assigned to active roles cleanly without OpenAI reassignment.
 
     if (!next.enabled) {
       this.metrics[slot].healthState = 'DISABLED';

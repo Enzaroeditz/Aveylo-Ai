@@ -34,7 +34,7 @@ export type IshaVoiceName =
 
 export type IshaResponseLength = 'concise' | 'balanced' | 'detailed';
 
-export type IshaAiModel = 'gemini-helium' | 'gemini-4-hydrogen';
+export type IshaAiModel = 'gemini-2.5-flash' | 'gemini-2.5-pro' | 'gemini-2.5-flash-lite' | 'gemini-2.0-flash';
 
 export interface IshaVoiceSettings {
   voiceName: IshaVoiceName;

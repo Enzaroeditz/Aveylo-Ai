@@ -4,7 +4,18 @@ import { BackupVoicePipeline } from './ai/backupVoicePipeline';
 import { IshaAudioEngine } from './ai/ishaAudioEngine';
 import { IshaLiveClient, type IshaLiveConfig } from './ai/ishaLiveClient';
 import { IshaWakeWordListener, isWakeWordSupported } from './ai/ishaWakeWord';
-import { streamMultiBrainResponse } from './ai/multiBrainClient';
+import {
+  AiConfigurationRequiredError,
+  streamMultiBrainResponse,
+} from './ai/multiBrainClient';
+import {
+  GEMINI_KEY_MISSING_MESSAGE,
+  resolveAssistantState,
+} from './state/assistantStateManager';
+import {
+  loadGeminiModelConfig,
+  saveGeminiModelConfig,
+} from './config/geminiConfig';
 import { geminiTtsPlayer, splitIntoSpeakableSentences } from './ai/ttsPlayer';
 import { customizationEngine, type CustomizationHandlers } from './customization/CustomizationEngine';
 import { resolveVoiceCustomizationCommand } from './customization/CommandResolver';
@@ -18,6 +29,8 @@ import type { ClarificationPrompt, CustomizationSnapshot, FavoritePreset } from 
 import { DEFAULT_TYPOGRAPHY_SETTINGS } from './utils/typographySettings';
 import {
   confirmNativeAutonomousStep,
+  getGeminiConfigNative,
+  getGeminiConfigNative,
   getNativeAutonomousTaskState,
   getNativeBridgeState,
   getNativeProviderStatuses,
@@ -287,6 +300,12 @@ export function App() {
   // Single shared live voice engine state (survives dual-mode switches uninterrupted!)
   const [orbState, setOrbState] = useState<IshaOrbState>('IDLE');
   const [isLiveActive, setIsLiveActive] = useState(false);
+  const [nativeSetupComplete, setNativeSetupComplete] = useState(false);
+  const [nativeMicActive, setNativeMicActive] = useState(false);
+  const [nativeConnecting, setNativeConnecting] = useState(false);
+  const [nativeReconnecting, setNativeReconnecting] = useState(false);
+  const [assistantErrorCode, setAssistantErrorCode] = useState<string | null>(null);
+  const [assistantErrorText, setAssistantErrorText] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isSleeping, setIsSleeping] = useState(false);
   const [amplitude, setAmplitude] = useState(0);
@@ -455,29 +474,34 @@ export function App() {
     saveSecureItem(ENCRYPTED_MEMORIES_KEY, memories, true).catch(() => undefined);
   }, [memories]);
 
-  // Unified health & credential sync without misreporting standalone/unreachable server as KEY MISSING
+  // Unified health & single-Gemini credential sync without misreporting standalone/unreachable server as KEY MISSING
   const refreshHealthAndCredentials = useCallback(async () => {
     const routing = loadSavedRoutingPrefs();
-    const providerLabel = (id: 'gemini' | 'openai' | 'none') =>
-      id === 'gemini' ? 'Google Gemini' : id === 'openai' ? 'OpenAI' : 'Disabled';
 
     if (isAndroidNativeHost()) {
       const native = getNativeBridgeState();
+      const nativeCfg = getGeminiConfigNative();
+      if (nativeCfg?.ok && nativeCfg.brainModel && nativeCfg.liveModel) {
+        const current = loadGeminiModelConfig();
+        if (
+          current.brainModel !== nativeCfg.brainModel ||
+          current.liveModel !== nativeCfg.liveModel
+        ) {
+          saveGeminiModelConfig({
+            brainModel: nativeCfg.brainModel,
+            liveModel: nativeCfg.liveModel,
+          });
+        }
+      }
       const provRes = getNativeProviderStatuses();
       const geminiMeta = provRes?.providers?.gemini;
-      const openaiMeta = provRes?.providers?.openai;
 
       const geminiConfigured =
-        native.credential.isConfigured || Boolean(geminiMeta?.configured);
+        native.credential.isConfigured ||
+        Boolean(geminiMeta?.configured) ||
+        Boolean(nativeCfg?.configured);
       const geminiVerified =
         native.credential.isVerified || Boolean(geminiMeta?.lastVerifiedAt);
-      const openaiConfigured = Boolean(openaiMeta?.configured);
-      const openaiVerified = Boolean(openaiMeta?.lastVerifiedAt);
-
-      const isConfiguredFor = (id: 'gemini' | 'openai') =>
-        id === 'gemini' ? geminiConfigured : openaiConfigured;
-      const isVerifiedFor = (id: 'gemini' | 'openai') =>
-        id === 'gemini' ? geminiVerified : openaiVerified;
 
       connectionManager.updateSubsystem(
         'androidBridge',
@@ -486,37 +510,16 @@ export function App() {
       );
       connectionManager.updateSubsystem(
         'primaryBrain',
-        isVerifiedFor(routing.primary)
-          ? 'VERIFIED'
-          : isConfiguredFor(routing.primary)
-            ? 'KEY SAVED'
-            : 'NOT CONFIGURED',
-        isVerifiedFor(routing.primary)
-          ? `${providerLabel(routing.primary)} verified`
-          : isConfiguredFor(routing.primary)
-            ? `${providerLabel(routing.primary)} key saved in Keystore`
-            : `Add ${providerLabel(routing.primary)} key in AI Engine Setup`
+        geminiVerified ? 'VERIFIED' : geminiConfigured ? 'KEY SAVED' : 'NOT CONFIGURED',
+        geminiVerified
+          ? 'Google Gemini verified'
+          : geminiConfigured
+            ? 'Google Gemini key saved in Keystore'
+            : GEMINI_KEY_MISSING_MESSAGE
       );
-      if (routing.secondary === 'none') {
-        connectionManager.updateSubsystem('secondaryBrain', 'NOT CONFIGURED', 'Secondary brain disabled');
-      } else {
-        connectionManager.updateSubsystem(
-          'secondaryBrain',
-          isVerifiedFor(routing.secondary)
-            ? 'VERIFIED'
-            : isConfiguredFor(routing.secondary)
-              ? 'KEY SAVED'
-              : 'NOT CONFIGURED',
-          isVerifiedFor(routing.secondary)
-            ? `${providerLabel(routing.secondary)} backup verified`
-            : isConfiguredFor(routing.secondary)
-              ? `${providerLabel(routing.secondary)} backup key saved`
-              : `Optional ${providerLabel(routing.secondary)} backup key`
-        );
-      }
+      connectionManager.updateSubsystem('secondaryBrain', 'NOT CONFIGURED', 'Single Gemini key mode');
 
-      // Separate Gemini credential readiness from active Live voice session state
-      if (isLiveActiveRef.current) {
+      if (isLiveActiveRef.current && nativeSetupComplete) {
         connectionManager.updateSubsystem(
           'geminiLive',
           'LISTENING',
@@ -530,13 +533,18 @@ export function App() {
             ? 'Gemini key verified (session idle)'
             : geminiConfigured
               ? 'Gemini key saved in Keystore (session idle)'
-              : openaiConfigured
-                ? 'Text works via OpenAI — add Gemini key for Live voice'
-                : 'Add Google Gemini key for Live voice'
+              : GEMINI_KEY_MISSING_MESSAGE
         );
       }
 
-      setHasApiKey(geminiConfigured || openaiConfigured);
+      setHasApiKey(geminiConfigured);
+      if (geminiConfigured) {
+        setAssistantErrorCode((prev) => (prev === 'CONFIGURATION_REQUIRED' ? null : prev));
+        setAssistantErrorText((prev) => (prev === GEMINI_KEY_MISSING_MESSAGE ? null : prev));
+      } else {
+        setAssistantErrorCode('CONFIGURATION_REQUIRED');
+        setAssistantErrorText(GEMINI_KEY_MISSING_MESSAGE);
+      }
     }
 
     const healthUrl = connectionManager.resolveApiUrl('/api/health');
@@ -544,7 +552,7 @@ export function App() {
       connectionManager.updateSubsystem(
         'remoteBackend',
         'STANDALONE MODE',
-        'Standalone Android mode (direct provider APIs)'
+        'Standalone Android mode (direct Gemini API)'
       );
       return;
     }
@@ -560,7 +568,6 @@ export function App() {
       const data = (await res.json()) as {
         hasApiKey?: boolean;
         hasAnyChatProvider?: boolean;
-        primaryBrain?: string;
       };
       connectionManager.updateSubsystem('remoteBackend', 'CONNECTED', `Backend online (${latency}ms)`, latency);
       const serverReady = Boolean(data.hasApiKey || data.hasAnyChatProvider);
@@ -569,9 +576,7 @@ export function App() {
       }
       if (!isAndroidNativeHost()) {
         let geminiReady = Boolean(data.hasApiKey);
-        let openaiReady = false;
         let geminiVerified = false;
-        let openaiVerified = false;
         const statusUrl = connectionManager.resolveApiUrl('/api/providers/status');
         if (statusUrl) {
           try {
@@ -581,42 +586,24 @@ export function App() {
                 providers?: Record<string, { configured?: boolean; lastVerifiedAt?: number | null }>;
               };
               const gm = sJson.providers?.gemini;
-              const oa = sJson.providers?.openai;
               geminiReady = Boolean(gm?.configured);
               geminiVerified = Boolean(gm?.lastVerifiedAt);
-              openaiReady = Boolean(oa?.configured);
-              openaiVerified = Boolean(oa?.lastVerifiedAt);
             }
           } catch {
             // Fall back to /api/health flags if /api/providers/status fails
           }
         }
 
-        const isCfg = (id: 'gemini' | 'openai') => (id === 'gemini' ? geminiReady : openaiReady);
-        const isVer = (id: 'gemini' | 'openai') => (id === 'gemini' ? geminiVerified : openaiVerified);
-
         connectionManager.updateSubsystem(
           'primaryBrain',
-          isVer(routing.primary) ? 'VERIFIED' : isCfg(routing.primary) ? 'KEY SAVED' : 'NOT CONFIGURED',
-          isVer(routing.primary)
-            ? `${providerLabel(routing.primary)} verified via backend`
-            : isCfg(routing.primary)
-              ? `${providerLabel(routing.primary)} key configured via backend`
-              : `Configure ${providerLabel(routing.primary)} in AI Engine Setup`
+          geminiVerified ? 'VERIFIED' : geminiReady ? 'KEY SAVED' : 'NOT CONFIGURED',
+          geminiVerified
+            ? 'Google Gemini verified via backend'
+            : geminiReady
+              ? 'Google Gemini key configured via backend'
+              : GEMINI_KEY_MISSING_MESSAGE
         );
-        if (routing.secondary === 'none') {
-          connectionManager.updateSubsystem('secondaryBrain', 'NOT CONFIGURED', 'Secondary brain disabled');
-        } else {
-          connectionManager.updateSubsystem(
-            'secondaryBrain',
-            isVer(routing.secondary) ? 'VERIFIED' : isCfg(routing.secondary) ? 'KEY SAVED' : 'NOT CONFIGURED',
-            isVer(routing.secondary)
-              ? `${providerLabel(routing.secondary)} backup verified via backend`
-              : isCfg(routing.secondary)
-                ? `${providerLabel(routing.secondary)} backup key configured`
-                : `Optional ${providerLabel(routing.secondary)} backup key`
-          );
-        }
+        connectionManager.updateSubsystem('secondaryBrain', 'NOT CONFIGURED', 'Single Gemini key mode');
         connectionManager.updateSubsystem(
           'geminiLive',
           isLiveActiveRef.current
@@ -631,11 +618,13 @@ export function App() {
             : geminiVerified
               ? 'Server Gemini key verified (session idle)'
               : geminiReady
-                ? 'Server Gemini key configured (session idle)'
-                : openaiReady
-                  ? 'Text works via OpenAI — add Gemini key for Live voice'
-                  : 'Configure Gemini key for Live voice'
+                ? `Server Gemini key configured (${routing.liveVoiceModel})`
+                : GEMINI_KEY_MISSING_MESSAGE
         );
+        if (geminiReady) {
+          setAssistantErrorCode((prev) => (prev === 'CONFIGURATION_REQUIRED' ? null : prev));
+          setAssistantErrorText((prev) => (prev === GEMINI_KEY_MISSING_MESSAGE ? null : prev));
+        }
       }
     } catch {
       // NEVER equate unreachable server with KEY MISSING
@@ -645,7 +634,7 @@ export function App() {
         'Backend unreachable — local Keystore status preserved'
       );
     }
-  }, []);
+  }, [nativeSetupComplete]);
 
   useEffect(() => {
     void refreshHealthAndCredentials();
@@ -683,7 +672,7 @@ export function App() {
     };
   }, [addEvent, refreshHealthAndCredentials]);
 
-  // Subscribe to native Android autonomous agent & credential updates if hosted in APK
+  // Subscribe to native Android autonomous agent, credential, voice, TTS, and fallback updates if hosted in APK
   useEffect(() => {
     if (!isAndroidNativeHost()) return;
     const unsubAgent = subscribeNativeEvent<AutonomousAgentState>('onAgentUpdate', (payload) => {
@@ -695,12 +684,147 @@ export function App() {
     const unsubCred = subscribeNativeEvent('onCredentialState', () => {
       void refreshHealthAndCredentials();
     });
+    const unsubLiveState = subscribeNativeEvent<{
+      state?: string;
+      status?: string;
+      setupComplete?: boolean;
+      micActive?: boolean;
+      connecting?: boolean;
+      reconnecting?: boolean;
+      message?: string;
+    }>('onLiveServiceState', (payload) => {
+      const s = (payload?.state || payload?.status || '').toUpperCase();
+      const setupOk = Boolean(payload?.setupComplete || s === 'LISTENING' || s === 'READY' || s === 'CONNECTED' || s === 'SPEAKING');
+      const micOn = Boolean(payload?.micActive || s === 'LISTENING');
+      const isReconn = Boolean(payload?.reconnecting || s === 'RECONNECTING');
+      const isConn = Boolean(payload?.connecting || s === 'CONNECTING');
+
+      setNativeReconnecting(isReconn);
+      setNativeConnecting(isConn);
+      if (s === 'IDLE' || s === 'STOPPED' || s === 'DISCONNECTED') {
+        setNativeSetupComplete(false);
+        setNativeMicActive(false);
+        setIsLiveActive(false);
+        setOrbState(isOnlineRef.current ? 'IDLE' : 'OFFLINE');
+        if (payload?.message) setStatusText(payload.message);
+        return;
+      }
+      if (s === 'ERROR') {
+        setNativeSetupComplete(false);
+        setNativeMicActive(false);
+        setIsLiveActive(false);
+        setOrbState('IDLE');
+        const msg = payload?.message || 'Voice engine error.';
+        setAssistantErrorText(msg);
+        setStatusText(`Error: ${msg}`);
+        return;
+      }
+      if (setupOk) {
+        setNativeSetupComplete(true);
+        setIsLiveActive(true);
+        setAssistantErrorCode(null);
+        setAssistantErrorText(null);
+        connectionManager.updateSubsystem('geminiLive', 'LISTENING', 'Gemini Live session ready');
+      } else {
+        setNativeSetupComplete(false);
+      }
+      setNativeMicActive(micOn);
+      if (s === 'SPEAKING') {
+        setOrbState('SPEAKING');
+        setStatusText(payload?.message || 'Aveylo is speaking…');
+      } else if (s === 'THINKING' || s === 'PROCESSING') {
+        setOrbState('THINKING');
+        setStatusText(payload?.message || 'Thinking…');
+      } else if (micOn && setupOk) {
+        setOrbState('LISTENING');
+        setStatusText(payload?.message || 'Listening via microphone…');
+      } else if (isReconn) {
+        setOrbState('THINKING');
+        setStatusText(payload?.message || 'Reconnecting Gemini Live…');
+      } else if (isConn) {
+        setOrbState('THINKING');
+        setStatusText(payload?.message || 'Connecting to Gemini Live voice…');
+      }
+    });
+    const unsubAmp = subscribeNativeEvent<{ rms?: number; amplitude?: number }>('onAudioAmplitude', (payload) => {
+      const val = typeof payload?.rms === 'number' ? payload.rms : typeof payload?.amplitude === 'number' ? payload.amplitude : 0;
+      setAmplitude(Math.min(1, Math.max(0, val)));
+    });
+    const unsubTranscript = subscribeNativeEvent<{ role?: string; text?: string; isUser?: boolean; final?: boolean }>('onVoiceTranscript', (payload) => {
+      const txt = typeof payload?.text === 'string' ? payload.text : '';
+      if (!txt) return;
+      const isUser = payload?.isUser ?? payload?.role === 'user';
+      if (isUser) {
+        userTranscriptBufRef.current = payload?.final ? txt : `${userTranscriptBufRef.current} ${txt}`.trim();
+        setLiveUserSubtitle(userTranscriptBufRef.current);
+      } else {
+        assistantTranscriptBufRef.current = payload?.final ? txt : `${assistantTranscriptBufRef.current} ${txt}`.trim();
+        setLiveAssistantSubtitle(assistantTranscriptBufRef.current);
+      }
+    });
+    const unsubTurn = subscribeNativeEvent('onVoiceTurnComplete', () => {
+      if (userTranscriptBufRef.current.trim()) {
+        setMessages((prev) => [
+          ...prev.slice(-119),
+          { id: uid('msg-u'), text: userTranscriptBufRef.current.trim(), isUser: true, timestamp: Date.now() },
+        ]);
+        userTranscriptBufRef.current = '';
+      }
+      if (assistantTranscriptBufRef.current.trim()) {
+        setMessages((prev) => [
+          ...prev.slice(-119),
+          { id: uid('msg-a'), text: assistantTranscriptBufRef.current.trim(), isUser: false, timestamp: Date.now() },
+        ]);
+        assistantTranscriptBufRef.current = '';
+      }
+    });
+    const unsubVoiceErr = subscribeNativeEvent<{ code?: string; message?: string }>('onVoiceError', (payload) => {
+      const code = payload?.code || 'VOICE_ERROR';
+      const msg = payload?.message || 'Gemini Live voice error.';
+      setNativeSetupComplete(false);
+      setNativeMicActive(false);
+      setNativeConnecting(false);
+      setNativeReconnecting(false);
+      setIsLiveActive(false);
+      setAssistantErrorCode(code);
+      setAssistantErrorText(msg);
+      if (code === 'MISSING_API_KEY' || code === 'CONFIGURATION_REQUIRED' || msg.toLowerCase().includes('configure your gemini api key')) {
+        setHasApiKey(false);
+        setAssistantErrorCode('CONFIGURATION_REQUIRED');
+        setAssistantErrorText(GEMINI_KEY_MISSING_MESSAGE);
+        setStatusText(GEMINI_KEY_MISSING_MESSAGE);
+      } else {
+        setStatusText(`Error: ${msg}`);
+      }
+      addEvent('error', 'voice', msg, code);
+      connectionManager.updateSubsystem('geminiLive', 'CONNECTION ERROR', msg);
+    });
+    const unsubTts = subscribeNativeEvent<{ event?: string; text?: string; error?: string }>('onTtsEvent', (payload) => {
+      if (payload?.event === 'error' && payload.error) {
+        addEvent('warn', 'audio', `Offline TTS: ${payload.error}`, 'TTS_ERROR');
+      }
+    });
+    const unsubFallback = subscribeNativeEvent<{ event?: string; text?: string; error?: string }>('onSpeechFallbackEvent', (payload) => {
+      if (payload?.event === 'result' && payload.text?.trim()) {
+        setLiveUserSubtitle(payload.text.trim());
+        void sendCommandTextRef.current?.(payload.text.trim());
+      } else if (payload?.event === 'error' && payload.error) {
+        addEvent('warn', 'voice', `Speech fallback: ${payload.error}`, 'SPEECH_FALLBACK');
+      }
+    });
     return () => {
       unsubAgent();
       unsubReady();
       unsubCred();
+      unsubLiveState();
+      unsubAmp();
+      unsubTranscript();
+      unsubTurn();
+      unsubVoiceErr();
+      unsubTts();
+      unsubFallback();
     };
-  }, [refreshHealthAndCredentials]);
+  }, [addEvent, refreshHealthAndCredentials]);
 
   const appendMessage = useCallback((msg: ChatMessage) => {
     setMessages((prev) => [...prev.slice(-119), msg]);
@@ -903,6 +1027,12 @@ export function App() {
 
     client.setCallbacks({
       onSetupComplete: ({ connectMs, model, voice }) => {
+        setNativeSetupComplete(true);
+        setNativeConnecting(false);
+        setNativeReconnecting(false);
+        setNativeMicActive(!isMutedRef.current);
+        setAssistantErrorCode(null);
+        setAssistantErrorText(null);
         setOrbState(isMutedRef.current ? 'IDLE' : 'LISTENING');
         const langLabel =
           settingsRef.current.preferredLanguage === 'hinglish'
@@ -1118,8 +1248,13 @@ export function App() {
         setIsSleeping(false);
         setLiveUserSubtitle('');
         setLiveAssistantSubtitle('');
+        setAssistantErrorCode(null);
+        setAssistantErrorText(null);
+        setNativeSetupComplete(false);
+        setNativeMicActive(false);
+        setNativeConnecting(true);
         setOrbState('THINKING');
-        setStatusText('Connecting live audio to Aveylo…');
+        setStatusText('Connecting to Gemini Live voice…');
         const routing = loadSavedRoutingPrefs();
         const nativeAck = startNativeVoicePipeline({
           modelId: routing.liveVoiceModel,
@@ -1129,13 +1264,25 @@ export function App() {
           personality: settingsRef.current.personality || 'gf',
         });
         if (!nativeAck.ok) {
+          setNativeConnecting(false);
+          if (
+            nativeAck.code === 'MISSING_API_KEY' ||
+            nativeAck.code === 'CONFIGURATION_REQUIRED' ||
+            (nativeAck.message || '').toLowerCase().includes('configure your gemini api key')
+          ) {
+            setHasApiKey(false);
+            setAssistantErrorCode('CONFIGURATION_REQUIRED');
+            setAssistantErrorText(GEMINI_KEY_MISSING_MESSAGE);
+            setOrbState('IDLE');
+            setStatusText(GEMINI_KEY_MISSING_MESSAGE);
+            return;
+          }
           startBackupVoiceSession(initialPrompt);
           return;
         }
-        setIsLiveActive(true);
+        // Do NOT mark isLiveActive/LIVE until native onLiveServiceState confirms setupComplete === true
         setIsMuted(false);
-        setStatusText('Connected to native Gemini Live voice…');
-        connectionManager.updateSubsystem('geminiLive', 'CONNECTING', 'Native Android PCM transport active');
+        connectionManager.updateSubsystem('geminiLive', 'CONNECTING', 'Waiting for Gemini Live setupComplete…');
         return;
       }
 
@@ -1200,6 +1347,10 @@ export function App() {
     audioEngineRef.current?.clearPlaybackQueue();
     liveClientRef.current?.disconnect();
     setIsLiveActive(false);
+    setNativeSetupComplete(false);
+    setNativeMicActive(false);
+    setNativeConnecting(false);
+    setNativeReconnecting(false);
     setAmplitude(0);
     setOrbState(isOnlineRef.current ? 'IDLE' : 'OFFLINE');
     setStatusText('Core armed — speak to Aveylo');
@@ -1637,12 +1788,29 @@ export function App() {
         setStatusText(`${result.providerName} · Ready`);
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
-        const msg = err instanceof Error ? err.message : 'Unable to reach Aveylo AI providers.';
+        const isCfgErr =
+          err instanceof AiConfigurationRequiredError ||
+          (err as { code?: string })?.code === 'CONFIGURATION_REQUIRED';
+        const msg = isCfgErr
+          ? GEMINI_KEY_MISSING_MESSAGE
+          : err instanceof Error
+            ? err.message
+            : 'Unable to reach Aveylo AI providers.';
         setMessages((prev) =>
           prev.map((m) => (m.id === assistantId ? { ...m, text: msg } : m))
         );
-        setStatusText(`Error: ${msg}`);
-        addEvent('error', 'chat', msg, 'AI_UNAVAILABLE');
+        if (isCfgErr) {
+          setHasApiKey(false);
+          setAssistantErrorCode('CONFIGURATION_REQUIRED');
+          setAssistantErrorText(GEMINI_KEY_MISSING_MESSAGE);
+          setStatusText(GEMINI_KEY_MISSING_MESSAGE);
+          addEvent('warn', 'chat', msg, 'CONFIGURATION_REQUIRED');
+        } else {
+          setAssistantErrorCode('AI_UNAVAILABLE');
+          setAssistantErrorText(msg);
+          setStatusText(`Error: ${msg}`);
+          addEvent('error', 'chat', msg, 'AI_UNAVAILABLE');
+        }
       } finally {
         setIsSendingText(false);
         if (!isLiveActiveRef.current) {
@@ -1710,6 +1878,40 @@ export function App() {
   }, [showNotice]);
 
   const characterState = mapOrbToCharacterState(orbState, isSleeping);
+  const liveSetupComplete = nativeSetupComplete || Boolean(liveClientRef.current?.isSetupComplete);
+  const authoritativeAssistantState = resolveAssistantState({
+    startupActive: startupOverlay !== null,
+    isOnline,
+    hasGeminiKey: hasApiKey !== false,
+    micPermissionDenied: micPermission === 'denied',
+    isConnecting: nativeConnecting,
+    isReconnecting: nativeReconnecting,
+    setupComplete: liveSetupComplete,
+    micCaptureActive: nativeMicActive || (isLiveActive && !isMuted && liveSetupComplete),
+    isProcessing: isSendingText || orbState === 'THINKING',
+    isSpeaking: orbState === 'SPEAKING',
+    isInterrupted: orbState === 'INTERRUPTED',
+    isLiveSessionActive: isLiveActive,
+    errorCode: assistantErrorCode,
+    errorMessage: assistantErrorText,
+  });
+  const liveSetupComplete = nativeSetupComplete || Boolean(liveClientRef.current?.isSetupComplete);
+  const authoritativeAssistantState = resolveAssistantState({
+    startupActive: startupOverlay !== null,
+    isOnline,
+    hasGeminiKey: hasApiKey !== false,
+    micPermissionDenied: micPermission === 'denied',
+    isConnecting: nativeConnecting,
+    isReconnecting: nativeReconnecting,
+    setupComplete: liveSetupComplete,
+    micCaptureActive: nativeMicActive || (isLiveActive && !isMuted && liveSetupComplete),
+    isProcessing: isSendingText || orbState === 'THINKING',
+    isSpeaking: orbState === 'SPEAKING',
+    isInterrupted: orbState === 'INTERRUPTED',
+    isLiveSessionActive: isLiveActive,
+    errorCode: assistantErrorCode,
+    errorMessage: assistantErrorText,
+  });
 
   // MODE 03 — ULTRON BEAST MODE (OpenUltron HUD + Default Sentinel Humanoid Hero)
   if (interfaceMode === 'beast') {
@@ -1759,6 +1961,8 @@ export function App() {
             preferredVoiceName={settings.voice}
             isOnline={isOnline}
             hasApiKey={hasApiKey}
+            liveSetupComplete={liveSetupComplete}
+            assistantState={authoritativeAssistantState}
             onComplete={() => setStartupOverlay(null)}
           />
         )}
@@ -1837,6 +2041,8 @@ export function App() {
             isMuted={isMuted}
             isOnline={isOnline}
             hasApiKey={hasApiKey}
+            liveSetupComplete={liveSetupComplete}
+            assistantState={authoritativeAssistantState}
             micPermission={micPermission}
             isSleeping={isSleeping}
             reducedMotion={settings.reducedMotion}
@@ -1883,11 +2089,15 @@ export function App() {
             isActive={isLiveActive}
             isMuted={isMuted}
             isOnline={isOnline}
+            hasApiKey={hasApiKey}
+            liveSetupComplete={liveSetupComplete}
+            assistantState={authoritativeAssistantState}
             messages={messages}
             textInput={textInput}
             isSendingText={isSendingText}
             deviceState={deviceState}
             accentTone={settings.accentTone}
+            onOpenConfigure={() => setActiveSection('SETTINGS')}
             onTextChange={setTextInput}
             onSendText={handleSendTextForm}
             onToggleMute={handleToggleMute}

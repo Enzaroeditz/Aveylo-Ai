@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 data class LiveSessionConfig(
-    val modelId: String = "models/gemini-2.5-flash-native-audio-preview-09-2025",
+    val modelId: String = "models/gemini-2.5-flash-native-audio-preview-12-2025",
     val voiceName: String = "Leda",
     val voiceStyle: String = "vtuber",
     val userName: String = "Friend",
@@ -32,6 +32,8 @@ sealed class LiveServerEvent {
     data class InputTranscript(val text: String) : LiveServerEvent()
     data object Interrupted : LiveServerEvent()
     data object TurnComplete : LiveServerEvent()
+    data class GoAway(val timeLeft: String) : LiveServerEvent()
+    data class SessionResumption(val handle: String) : LiveServerEvent()
     data class Error(val message: String) : LiveServerEvent()
     data object Ignored : LiveServerEvent()
 }
@@ -90,8 +92,46 @@ class GeminiLiveTransport(
     @Volatile
     private var reconnectAttempts: Int = 0
 
+    @Volatile
+    private var framesSent: Long = 0L
+
+    @Volatile
+    private var framesReceived: Long = 0L
+
+    @Volatile
+    private var lastWsState: String = "closed"
+
+    @Volatile
+    private var lastError: String = ""
+
+    @Volatile
+    private var lastFailureReason: String = ""
+
+    @Volatile
+    private var lastSetupCompleteAtMs: Long = 0L
+
+    @Volatile
+    private var sessionResumptionHandle: String? = null
+
+    fun getDiagnosticsJson(): org.json.JSONObject = org.json.JSONObject()
+        .put("wsState", lastWsState)
+        .put("isConnected", isConnected)
+        .put("isConnecting", isConnecting)
+        .put("setupComplete", isSetupComplete)
+        .put("reconnectAttempts", reconnectAttempts)
+        .put("framesSent", framesSent)
+        .put("framesReceived", framesReceived)
+        .put("lastSetupCompleteAtMs", lastSetupCompleteAtMs)
+        .put("lastError", lastError)
+        .put("lastFailureReason", lastFailureReason)
+
     fun connect(config: LiveSessionConfig = LiveSessionConfig()) {
         if (isConnected || isConnecting) return
+        openSocket(config, resetRetries = true)
+    }
+
+    fun forceReconnect(config: LiveSessionConfig = activeConfig) {
+        disconnect()
         openSocket(config, resetRetries = true)
     }
 
@@ -102,6 +142,13 @@ class GeminiLiveTransport(
         }
         isSetupComplete = false
         isConnecting = true
+        lastWsState = if (resetRetries) "connecting" else "reconnecting"
+        if (resetRetries) {
+            framesSent = 0L
+            framesReceived = 0L
+            lastError = ""
+            lastFailureReason = ""
+        }
         val gen = connectGeneration.incrementAndGet()
         synchronized(preSetupAudioBuffer) {
             if (resetRetries) {
@@ -137,17 +184,26 @@ class GeminiLiveTransport(
                     }
                     isConnecting = false
                     isConnected = true
+                    lastWsState = "open_awaiting_setup"
                     webSocket.send(buildSetupPayload(activeConfig))
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                    if (gen != connectGeneration.get()) return
+                    onMessage(webSocket, bytes.utf8())
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (gen != connectGeneration.get()) return
+                    framesReceived++
                     val events = parseServerMessages(text)
                     for (event in events) {
                         when (event) {
                             LiveServerEvent.SetupComplete -> {
                                 reconnectAttempts = 0
                                 isSetupComplete = true
+                                lastWsState = "ready"
+                                lastSetupCompleteAtMs = System.currentTimeMillis()
                                 flushBufferedAudio()
                                 listener.onSetupComplete()
                             }
@@ -161,7 +217,17 @@ class GeminiLiveTransport(
                             is LiveServerEvent.InputTranscript -> listener.onInputTranscript(event.text)
                             LiveServerEvent.Interrupted -> listener.onInterrupted()
                             LiveServerEvent.TurnComplete -> listener.onTurnComplete()
-                            is LiveServerEvent.Error -> listener.onError("LIVE_SERVER_ERROR", event.message)
+                            is LiveServerEvent.GoAway -> {
+                                lastFailureReason = "Server requested reconnect (${event.timeLeft})"
+                            }
+                            is LiveServerEvent.SessionResumption -> {
+                                sessionResumptionHandle = event.handle
+                            }
+                            is LiveServerEvent.Error -> {
+                                lastError = event.message
+                                lastFailureReason = "LIVE_SERVER_ERROR"
+                                listener.onError("LIVE_SERVER_ERROR", event.message)
+                            }
                             LiveServerEvent.Ignored -> Unit
                         }
                     }
@@ -172,6 +238,7 @@ class GeminiLiveTransport(
                         isConnecting = false
                         isConnected = false
                         isSetupComplete = false
+                        lastWsState = "closing"
                     }
                 }
 
@@ -197,8 +264,12 @@ class GeminiLiveTransport(
                     isSetupComplete = false
                     val httpCode = response?.code
                     val permanentCode = classifyPermanentHttpCode(httpCode, t.message)
+                    val formattedError = formatConnectionError(t, response)
+                    lastError = formattedError
+                    lastFailureReason = permanentCode ?: (httpCode?.let { "HTTP_$it" } ?: "SOCKET_FAILURE")
                     if (permanentCode == null && isTransientSocketFailure(t) && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
                         reconnectAttempts++
+                        lastWsState = "reconnecting"
                         val retryGen = gen
                         val backoffMs = computeJitteredBackoffMs(reconnectAttempts)
                         isConnecting = true
@@ -213,9 +284,10 @@ class GeminiLiveTransport(
                         }
                         return
                     }
+                    lastWsState = "error"
                     listener.onError(
                         permanentCode ?: "LIVE_CONNECTION_FAILED",
-                        formatConnectionError(t, response)
+                        formattedError
                     )
                 }
             })
@@ -320,7 +392,9 @@ class GeminiLiveTransport(
             "realtimeInput",
             JSONObject().put("mediaChunks", JSONArray().put(chunk))
         )
-        webSocket?.send(payload.toString())
+        if (webSocket?.send(payload.toString()) == true) {
+            framesSent++
+        }
     }
 
     fun sendText(text: String): Boolean {
@@ -358,6 +432,7 @@ class GeminiLiveTransport(
         isConnecting = false
         isConnected = false
         isSetupComplete = false
+        lastWsState = "closed"
         synchronized(preSetupAudioBuffer) {
             preSetupAudioBuffer.clear()
         }
@@ -367,7 +442,7 @@ class GeminiLiveTransport(
 
     companion object {
         private const val MAX_PRE_SETUP_CHUNKS = 50
-        private const val MAX_RECONNECT_ATTEMPTS = 1
+        private const val MAX_RECONNECT_ATTEMPTS = 4
         private const val DIRECT_WS_ENDPOINT =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         private const val CONSTRAINED_WS_ENDPOINT =
@@ -503,6 +578,34 @@ class GeminiLiveTransport(
                 }
                 if (content.optBoolean("turnComplete", false) || content.optBoolean("turn_complete", false)) {
                     events.add(LiveServerEvent.TurnComplete)
+                }
+            }
+
+            if (json.has("goAway") || json.has("go_away")) {
+                val ga = json.optJSONObject("goAway") ?: json.optJSONObject("go_away")
+                events.add(LiveServerEvent.GoAway(ga?.optString("timeLeft").orEmpty()))
+            }
+
+            val resumption = json.optJSONObject("sessionResumptionUpdate")
+                ?: json.optJSONObject("session_resumption_update")
+            if (resumption != null) {
+                val handle = resumption.optString("newHandle", resumption.optString("new_handle", ""))
+                if (handle.isNotEmpty()) {
+                    events.add(LiveServerEvent.SessionResumption(handle))
+                }
+            }
+
+            if (json.has("goAway") || json.has("go_away")) {
+                val ga = json.optJSONObject("goAway") ?: json.optJSONObject("go_away")
+                events.add(LiveServerEvent.GoAway(ga?.optString("timeLeft").orEmpty()))
+            }
+
+            val resumption = json.optJSONObject("sessionResumptionUpdate")
+                ?: json.optJSONObject("session_resumption_update")
+            if (resumption != null) {
+                val handle = resumption.optString("newHandle", resumption.optString("new_handle", ""))
+                if (handle.isNotEmpty()) {
+                    events.add(LiveServerEvent.SessionResumption(handle))
                 }
             }
 

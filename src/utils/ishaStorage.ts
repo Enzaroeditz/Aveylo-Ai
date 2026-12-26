@@ -32,7 +32,7 @@ export const DEFAULT_ISHA_SETTINGS: IshaProfileSettings = {
   favoriteMusic: 'Lo-fi chill, gaming OSTs, soft indie',
   studyPreferences: 'Short focused sprints with calm reminders',
   dailyRoutineSummary: 'Morning check-in, coding & study blocks, evening unwind',
-  aiModel: 'gemini-helium',
+  aiModel: 'gemini-2.5-flash',
   thinkingLevel: 'low',
   responseLength: 'concise',
   webSearchDefault: false,

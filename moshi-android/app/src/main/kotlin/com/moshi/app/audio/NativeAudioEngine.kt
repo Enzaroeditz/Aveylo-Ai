@@ -70,8 +70,44 @@ class NativeAudioEngine(
     @Volatile
     private var silencedReported = false
 
+    @Volatile
+    private var framesCaptured: Long = 0L
+
+    @Volatile
+    private var lastFrameAtMs: Long = 0L
+
+    @Volatile
+    private var liveRms: Float = 0f
+
+    @Volatile
+    private var sampleRateUsed: Int = 16000
+
+    @Volatile
+    private var lastReadCode: Int = 0
+
+    @Volatile
+    private var lastMicError: String = ""
+
+    @Volatile
+    private var playbackFramesWritten: Long = 0L
+
+    @Volatile
+    private var lastPlaybackError: String = ""
+
     override val isReady: Boolean
         get() = recordingActive && playbackActive
+
+    fun getDiagnosticsJson(): org.json.JSONObject = org.json.JSONObject()
+        .put("micCaptureActive", recordingActive)
+        .put("audioRms", liveRms.toDouble())
+        .put("framesCaptured", framesCaptured)
+        .put("lastFrameAtMs", lastFrameAtMs)
+        .put("sampleRateUsed", sampleRateUsed)
+        .put("lastReadCode", lastReadCode)
+        .put("lastMicError", lastMicError)
+        .put("speakerStatus", if (playbackActive) "active" else if (lastPlaybackError.isNotEmpty()) "error" else "idle")
+        .put("playbackFramesWritten", playbackFramesWritten)
+        .put("lastPlaybackError", lastPlaybackError)
 
     override val isRecording: Boolean
         get() = recordingActive
@@ -94,8 +130,13 @@ class NativeAudioEngine(
             return false
         }
 
+        // Release any stale hardware handles before starting a fresh session.
+        stop()
+        this.listener = listener
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         silencedReported = false
+        lastMicError = ""
+        lastPlaybackError = ""
         val recOk = startRecording()
         val playOk = startPlayback()
         if (!recOk || !playOk) {
@@ -154,22 +195,38 @@ class NativeAudioEngine(
     @SuppressLint("MissingPermission")
     private fun startRecording(): Boolean {
         if (recordingActive) return true
-        val minBuf = AudioRecord.getMinBufferSize(
-            config.micSampleRateHz,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minBuf <= 0) {
-            Log.e(TAG, "Invalid AudioRecord minBufferSize: $minBuf")
+
+        val candidateRates = intArrayOf(config.micSampleRateHz, 48000, 44100, 8000).distinct()
+        var chosenRate = config.micSampleRateHz
+        var chosenRecord: AudioRecord? = null
+        var chosenBufSize = config.micBufferBytes * 4
+
+        for (rate in candidateRates) {
+            val minBuf = AudioRecord.getMinBufferSize(
+                rate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) continue
+            val bufSize = minBuf.coerceAtLeast(config.micBufferBytes * 4)
+            val ar = createAudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, bufSize)
+                ?: createAudioRecord(MediaRecorder.AudioSource.MIC, rate, bufSize)
+                ?: createAudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, bufSize)
+            if (ar != null) {
+                chosenRate = rate
+                chosenRecord = ar
+                chosenBufSize = bufSize
+                break
+            }
+        }
+
+        val candidate = chosenRecord ?: run {
+            lastMicError = "No AudioRecord source initialized across ${candidateRates.joinToString()}Hz"
+            Log.e(TAG, lastMicError)
             return false
         }
-        val bufSize = minBuf.coerceAtLeast(config.micBufferBytes * 4)
 
-        val candidate = createAudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufSize)
-            ?: createAudioRecord(MediaRecorder.AudioSource.MIC, bufSize)
-            ?: createAudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufSize)
-            ?: return false
-
+        sampleRateUsed = chosenRate
         audioRecord = candidate
         attachHardwareEffects(candidate.audioSessionId)
 
@@ -177,9 +234,10 @@ class NativeAudioEngine(
             candidate.startRecording()
             recordingActive = true
             recordingJob = scope.launch {
-                val buffer = ByteArray(config.micBufferBytes)
+                val buffer = ByteArray(chosenBufSize.coerceAtMost(8192).coerceAtLeast(config.micBufferBytes))
                 var lastSilenceCheckMs = 0L
                 var silencedHits = 0
+                var consecutiveReadErrors = 0
                 while (isActive && recordingActive) {
                     try {
                         if (muted || echoSuppressed) {
@@ -199,6 +257,7 @@ class NativeAudioEngine(
                                     silencedHits++
                                     if (silencedHits >= 2 && !silencedReported) {
                                         silencedReported = true
+                                        lastMicError = "MIC_SILENCED by another app"
                                         listener?.onAudioSessionError(
                                             "MIC_SILENCED",
                                             "Microphone is blocked by another app (for example Spotify). Force-stop that app and tap mic again."
@@ -210,38 +269,60 @@ class NativeAudioEngine(
                                 }
                             }
                         }
-                        val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
+                        val read = audioRecord?.read(buffer, 0, buffer.size) ?: AudioRecord.ERROR_INVALID_OPERATION
+                        lastReadCode = read
                         if (read > 0) {
-                            val chunk = buffer.copyOf(read)
-                            val rms = calculateRmsNormalized(chunk)
-                            // Track soft rolling ambient noise floor without hard-gating speech onset.
-                            listener?.onMicPcmChunk(chunk)
+                            consecutiveReadErrors = 0
+                            val rawChunk = buffer.copyOf(read)
+                            val chunk16k = if (sampleRateUsed == 16000) {
+                                rawChunk
+                            } else {
+                                resamplePcm16Mono(rawChunk, sampleRateUsed, 16000)
+                            }
+                            val rms = calculateRmsNormalized(chunk16k)
+                            liveRms = rms
+                            framesCaptured++
+                            lastFrameAtMs = System.currentTimeMillis()
+                            listener?.onMicPcmChunk(chunk16k)
                             listener?.onAmplitudeChanged(rms)
                         } else if (read == 0) {
                             delay(10)
                         } else {
+                            consecutiveReadErrors++
+                            lastMicError = when (read) {
+                                AudioRecord.ERROR_DEAD_OBJECT -> "AudioRecord ERROR_DEAD_OBJECT"
+                                AudioRecord.ERROR_INVALID_OPERATION -> "AudioRecord ERROR_INVALID_OPERATION"
+                                AudioRecord.ERROR_BAD_VALUE -> "AudioRecord ERROR_BAD_VALUE"
+                                else -> "AudioRecord read error ($read)"
+                            }
+                            if (read == AudioRecord.ERROR_DEAD_OBJECT || consecutiveReadErrors >= 12) {
+                                listener?.onAudioSessionError("AUDIO_READ_FAILED", lastMicError)
+                                break
+                            }
                             delay(25)
                         }
                     } catch (e: Exception) {
-                        Log.w(TAG, "Audio capture read warning: ${e.message}")
+                        lastMicError = e.message ?: "Audio capture exception"
+                        Log.w(TAG, "Audio capture read warning: $lastMicError")
                         delay(80)
                     }
                 }
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "startRecording failed: ${e.message}")
+            lastMicError = e.message ?: "startRecording failed"
+            Log.e(TAG, lastMicError)
             stopRecording()
             false
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun createAudioRecord(source: Int, bufSize: Int): AudioRecord? {
+    private fun createAudioRecord(source: Int, sampleRate: Int, bufSize: Int): AudioRecord? {
         return try {
             val ar = AudioRecord(
                 source,
-                config.micSampleRateHz,
+                sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 bufSize
@@ -254,6 +335,119 @@ class NativeAudioEngine(
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun runMicSelfTest(context: Context, durationMs: Long = 1000L): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            return out.put("ok", false).put("message", "Microphone permission is not granted.")
+        }
+        if (recordingActive) {
+            return out
+                .put("ok", true)
+                .put("rms", liveRms.toDouble())
+                .put("frames", framesCaptured)
+                .put("sampleRate", sampleRateUsed)
+                .put("message", "Microphone already active at ${sampleRateUsed}Hz (frames=$framesCaptured, RMS=${"%.3f".format(liveRms)}).")
+        }
+        val minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val rate = if (minBuf > 0) 16000 else 44100
+        val buf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            .coerceAtLeast(3200)
+        val ar = createAudioRecord(MediaRecorder.AudioSource.MIC, rate, buf)
+            ?: return out.put("ok", false).put("message", "AudioRecord could not initialize microphone hardware.")
+        var frames = 0
+        var peakRms = 0f
+        var errorCode = 0
+        return try {
+            ar.startRecording()
+            val sampleBuf = ByteArray(1600)
+            val deadline = System.currentTimeMillis() + durationMs.coerceIn(300L, 2500L)
+            while (System.currentTimeMillis() < deadline) {
+                val n = ar.read(sampleBuf, 0, sampleBuf.size)
+                if (n > 0) {
+                    frames++
+                    val rms = calculateRmsNormalized(sampleBuf.copyOf(n))
+                    if (rms > peakRms) peakRms = rms
+                } else if (n < 0) {
+                    errorCode = n
+                    break
+                }
+            }
+            if (frames > 0) {
+                out.put("ok", true)
+                    .put("rms", peakRms.toDouble())
+                    .put("frames", frames)
+                    .put("sampleRate", rate)
+                    .put("message", "Mic verified at ${rate}Hz ($frames frames, peak RMS=${"%.3f".format(peakRms)}).")
+            } else {
+                out.put("ok", false)
+                    .put("errorCode", errorCode)
+                    .put("message", "No PCM frames read from microphone (code=$errorCode).")
+            }
+        } catch (e: Exception) {
+            out.put("ok", false).put("message", "Mic test error: ${e.message}")
+        } finally {
+            try { ar.stop() } catch (_: Exception) {}
+            try { ar.release() } catch (_: Exception) {}
+        }
+    }
+
+    fun playTestTone(): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        val rate = 24000
+        val durationSec = 0.32
+        val numSamples = (rate * durationSec).toInt()
+        val pcm = ByteArray(numSamples * 2)
+        for (i in 0 until numSamples) {
+            val t = i.toDouble() / rate
+            val freq = if (t < 0.16) 523.25 else 783.99
+            val env = kotlin.math.sin(Math.PI * i / numSamples)
+            val sample = (kotlin.math.sin(2.0 * Math.PI * freq * t) * 9000.0 * env).toInt()
+            pcm[i * 2] = (sample and 0xFF).toByte()
+            pcm[i * 2 + 1] = ((sample shr 8) and 0xFF).toByte()
+        }
+        return if (playbackActive) {
+            queuePlaybackPcm24k(pcm)
+            out.put("ok", true).put("message", "Queued test chime on active 24kHz AudioTrack.")
+        } else {
+            try {
+                val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    .coerceAtLeast(pcm.size)
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setSampleRate(rate)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                scope.launch {
+                    delay(500)
+                    try { track.stop() } catch (_: Exception) {}
+                    try { track.release() } catch (_: Exception) {}
+                }
+                out.put("ok", true).put("message", "Test chime played via Android AudioTrack (24kHz).")
+            } catch (e: Exception) {
+                lastPlaybackError = e.message ?: "Speaker test failed"
+                out.put("ok", false).put("message", lastPlaybackError)
+            }
         }
     }
 
@@ -334,8 +528,19 @@ class NativeAudioEngine(
                     try {
                         val chunk = playbackQueue.poll()
                         if (chunk != null && chunk.isNotEmpty()) {
-                            audioTrack?.write(chunk, 0, chunk.size)
-                            listener?.onAmplitudeChanged(calculateRmsNormalized(chunk))
+                            val track = audioTrack
+                            if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
+                                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                                    try { track.play() } catch (_: Exception) {}
+                                }
+                                val written = track.write(chunk, 0, chunk.size)
+                                if (written > 0) {
+                                    playbackFramesWritten++
+                                    listener?.onAmplitudeChanged(calculateRmsNormalized(chunk))
+                                } else if (written < 0) {
+                                    lastPlaybackError = "AudioTrack write error ($written)"
+                                }
+                            }
                         } else {
                             delay(10)
                         }
@@ -461,6 +666,30 @@ class NativeAudioEngine(
             if (samples == 0) return 0f
             val rms = sqrt(sum / samples).toFloat()
             return (rms / 32768f).coerceIn(0f, 1f)
+        }
+
+        /**
+         * Linear PCM 16-bit mono resampler so devices rejecting 16kHz AudioRecord still stream valid 16kHz audio.
+         */
+        @JvmStatic
+        fun resamplePcm16Mono(input: ByteArray, fromRate: Int, toRate: Int): ByteArray {
+            if (fromRate <= 0 || toRate <= 0 || fromRate == toRate || input.size < 2) return input
+            val inSamples = input.size / 2
+            val outSamples = ((inSamples.toLong() * toRate) / fromRate).toInt().coerceAtLeast(1)
+            val output = ByteArray(outSamples * 2)
+            val ratio = (inSamples - 1).coerceAtLeast(0).toDouble() / (outSamples - 1).coerceAtLeast(1)
+            for (i in 0 until outSamples) {
+                val srcPos = i * ratio
+                val idx = srcPos.toInt().coerceIn(0, inSamples - 1)
+                val nextIdx = (idx + 1).coerceIn(0, inSamples - 1)
+                val frac = srcPos - idx
+                val s0 = ((input[idx * 2 + 1].toInt() shl 8) or (input[idx * 2].toInt() and 0xFF)).toShort().toDouble()
+                val s1 = ((input[nextIdx * 2 + 1].toInt() shl 8) or (input[nextIdx * 2].toInt() and 0xFF)).toShort().toDouble()
+                val interp = (s0 + (s1 - s0) * frac).toInt().coerceIn(-32768, 32767)
+                output[i * 2] = (interp and 0xFF).toByte()
+                output[i * 2 + 1] = ((interp shr 8) and 0xFF).toByte()
+            }
+            return output
         }
     }
 }

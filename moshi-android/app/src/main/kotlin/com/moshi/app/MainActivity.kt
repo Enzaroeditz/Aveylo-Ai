@@ -133,10 +133,24 @@ class MainActivity : ComponentActivity() {
         })
 
         credentialStore = KeystoreCredentialStore(this)
+        activeModel = credentialStore.getBrainModel()
         geminiAccess = GeminiAccess()
         commandParser = HinglishCommandParser()
         memoryDatabase = MoshiMemoryDatabase(this)
         ttsSpeaker = MoshiTtsSpeaker(this)
+        ttsSpeaker.setEventListener { event, utteranceId, error ->
+            if (::bridge.isInitialized) {
+                bridge.emitEvent(
+                    "onTtsEvent",
+                    JSONObject()
+                        .put("event", event)
+                        .put("utteranceId", utteranceId)
+                        .put("error", error ?: JSONObject.NULL)
+                )
+            }
+        }
+        // Pre-warm offline Android TTS early so the cold-start welcome greeting plays reliably.
+        ttsSpeaker.warmUp()
         characterModelManager = CharacterModelManager(this)
         lifecycleCoordinator = VoiceLifecycleCoordinator(object : VoiceLifecycleListener {
             override fun onCharacterStateChanged(state: MoshiCharacterState) {
@@ -231,7 +245,7 @@ class MainActivity : ComponentActivity() {
             credentialStore = credentialStore,
             geminiAccess = geminiAccess,
             mobileActions = mobileActions,
-            activeModelProvider = { activeModel },
+            activeModelProvider = { credentialStore.getBrainModel() },
             onStateEvent = { stateJson ->
                 if (::bridge.isInitialized) {
                     bridge.emitEvent("onAgentUpdate", stateJson)
@@ -253,7 +267,7 @@ class MainActivity : ComponentActivity() {
             screenAgent = screenAgent,
             characterModelManager = characterModelManager,
             lifecycleCoordinator = lifecycleCoordinator,
-            activeModelProvider = { activeModel },
+            activeModelProvider = { credentialStore.getBrainModel() },
             onRequestCharacterPicker = {
                 safModelPicker.launch(
                     arrayOf(
@@ -431,9 +445,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        LiveVoiceService.setAppInForeground(true)
         if (::bridge.isInitialized) {
             bridge.emitEvent("onNativeReady", JSONObject(bridge.getState()))
         }
+    }
+
+    override fun onPause() {
+        LiveVoiceService.setAppInForeground(false)
+        super.onPause()
     }
 
     override fun onDestroy() {

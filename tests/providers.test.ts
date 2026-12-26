@@ -42,7 +42,7 @@ test('failover router switches to secondary on 503 while preserving conversation
     sleep: async () => {},
     invoke: async (req, ctx): Promise<BrainResponse> => {
       capturedHistories.push(req.messages.map((m) => ({ role: m.role, text: m.text })));
-      if (ctx.providerId === 'gemini') {
+      if (ctx.model === 'gemini-2.5-flash') {
         primaryCalls += 1;
         throw Object.assign(new Error('Service Unavailable'), {
           classified: {
@@ -58,12 +58,17 @@ test('failover router switches to secondary on 503 while preserving conversation
       }
       secondaryCalls += 1;
       return {
-        text: 'Backup response from OpenAI.',
-        providerId: 'openai',
-        model: 'gpt-4o-mini',
+        text: 'Backup response from Gemini Lite.',
+        providerId: 'gemini',
+        model: 'gemini-2.5-flash-lite',
         latencyMs: 120,
       };
     },
+  });
+  router.updateSlotConfig('secondary_brain', {
+    enabled: true,
+    providerId: 'gemini',
+    model: 'gemini-2.5-flash-lite',
   });
 
   const result = await router.execute({
@@ -78,10 +83,10 @@ test('failover router switches to secondary on 503 while preserving conversation
 
   assert.equal(result.usedSlot, 'secondary_brain');
   assert.equal(result.failoverOccurred, true);
-  assert.equal(result.response.text, 'Backup response from OpenAI.');
+  assert.equal(result.response.text, 'Backup response from Gemini Lite.');
   assert.equal(primaryCalls, 2); // 1 initial + 1 bounded retry
   assert.equal(secondaryCalls, 1);
-  // Conversation history preserved verbatim for backup provider
+  // Conversation history preserved verbatim for backup slot
   assert.equal(capturedHistories[capturedHistories.length - 1].length, 3);
   assert.equal(capturedHistories[capturedHistories.length - 1][0].text, 'Mera naam Surya hai');
 
@@ -91,7 +96,7 @@ test('failover router switches to secondary on 503 while preserving conversation
     systemPrompt: 'You are Aveylo.',
     messages: [{ role: 'user', text: 'What is my name?' }],
   });
-  assert.equal(cached.response.text, 'Backup response from OpenAI.');
+  assert.equal(cached.response.text, 'Backup response from Gemini Lite.');
   assert.equal(secondaryCalls, 1);
 });
 
@@ -164,7 +169,7 @@ test('primary brain auto-recovers after cooldown elapses', async () => {
     sleep: async () => {},
     resolveKey: () => ({ key: 'valid-key', source: 'vault' }),
     invoke: async (_req, ctx): Promise<BrainResponse> => {
-      if (ctx.providerId === 'gemini' && !primaryHealthy) {
+      if (ctx.model === 'gemini-2.5-flash' && !primaryHealthy) {
         throw Object.assign(new Error('Down'), {
           classified: {
             category: 'server_error',
@@ -185,6 +190,11 @@ test('primary brain auto-recovers after cooldown elapses', async () => {
       };
     },
   });
+  router.updateSlotConfig('secondary_brain', {
+    enabled: true,
+    providerId: 'gemini',
+    model: 'gemini-2.5-flash-lite',
+  });
 
   // Trigger 2 failures to open circuit (default failureThreshold = 2)
   await router.execute({ requestId: 'r1', systemPrompt: '', messages: [{ role: 'user', text: '1' }] });
@@ -200,13 +210,11 @@ test('primary brain auto-recovers after cooldown elapses', async () => {
   assert.ok(recovered.recoveryNotice?.includes('recovered'));
 });
 
-test('failover router prevents primary and secondary from holding the same provider', () => {
+test('failover router defaults to single Google Gemini provider with secondary disabled', () => {
   const router = new ProviderFailoverRouter();
-  assert.equal(router.getConfig().slots.primary_brain.providerId, 'gemini');
-  assert.equal(router.getConfig().slots.secondary_brain.providerId, 'openai');
-
-  router.updateSlotConfig('primary_brain', { providerId: 'openai', model: 'gpt-4o-mini' });
-  const after = router.getConfig();
-  assert.equal(after.slots.primary_brain.providerId, 'openai');
-  assert.equal(after.slots.secondary_brain.providerId, 'gemini');
+  const cfg = router.getConfig();
+  assert.equal(cfg.slots.primary_brain.providerId, 'gemini');
+  assert.equal(cfg.slots.secondary_brain.providerId, 'gemini');
+  assert.equal(cfg.slots.secondary_brain.enabled, false);
+  assert.equal(cfg.slots.gemini_voice.providerId, 'gemini');
 });

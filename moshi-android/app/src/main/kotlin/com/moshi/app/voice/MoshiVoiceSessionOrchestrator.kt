@@ -50,8 +50,49 @@ class MoshiVoiceSessionOrchestrator(
     var isSessionActive: Boolean = false
         private set
 
+    private var lastConfig: LiveSessionConfig = LiveSessionConfig()
+
     val isSetupComplete: Boolean
         get() = transport?.isSetupComplete == true
+
+    fun getDiagnosticsJson(): org.json.JSONObject {
+        val audio = audioEngine.getDiagnosticsJson()
+        val ws = transport?.getDiagnosticsJson() ?: org.json.JSONObject()
+            .put("wsState", "closed")
+            .put("setupComplete", false)
+            .put("framesSent", 0)
+            .put("framesReceived", 0)
+        return org.json.JSONObject()
+            .put("micCaptureActive", audio.optBoolean("micCaptureActive", false))
+            .put("audioRms", audio.optDouble("audioRms", 0.0))
+            .put("framesCaptured", audio.optLong("framesCaptured", 0L))
+            .put("sampleRateUsed", audio.optInt("sampleRateUsed", 16000))
+            .put("lastReadCode", audio.optInt("lastReadCode", 0))
+            .put("speakerStatus", audio.optString("speakerStatus", "idle"))
+            .put("wsState", ws.optString("wsState", "closed"))
+            .put("setupComplete", ws.optBoolean("setupComplete", false))
+            .put("framesSent", ws.optLong("framesSent", 0L))
+            .put("framesReceived", ws.optLong("framesReceived", 0L))
+            .put("lastError", ws.optString("lastError").ifBlank { audio.optString("lastMicError") })
+            .put("lastFailureReason", ws.optString("lastFailureReason"))
+    }
+
+    fun runMicSelfTest(durationMs: Long = 1000L): org.json.JSONObject =
+        audioEngine.runMicSelfTest(context, durationMs)
+
+    fun runSpeakerSelfTest(): org.json.JSONObject =
+        audioEngine.playTestTone()
+
+    fun restart(): Boolean {
+        stop()
+        return start(lastConfig)
+    }
+
+    fun reconnectLive(): Boolean {
+        val t = transport ?: return start(lastConfig)
+        t.forceReconnect(lastConfig)
+        return true
+    }
 
     fun start(config: LiveSessionConfig): Boolean {
         if (isSessionActive) return true
@@ -67,11 +108,13 @@ class MoshiVoiceSessionOrchestrator(
             val msg = if (cred is KeystoreCredentialStore.ReadResult.Corrupted) {
                 cred.reason
             } else {
-                "Gemini API key not configured. Add it in native Settings."
+                "Please configure your Gemini API key in Settings."
             }
             events.onSessionError("KEY_MISSING", msg)
             return false
         }
+        lastConfig = config
+        LiveVoiceService.updateStatus("Connecting", "Connecting to Gemini Live voice…")
 
         val liveTransport = GeminiLiveTransport(
             credentialStore = credentialStore,

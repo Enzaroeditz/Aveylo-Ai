@@ -50,6 +50,11 @@ import {
   type NormalizedMessage,
   type ProviderId,
 } from './server/providers/types';
+import {
+  categorizeGeminiModels,
+  VERIFIED_BRAIN_MODELS,
+  VERIFIED_LIVE_MODELS,
+} from './src/config/geminiConfig';
 
 try {
   process.loadEnvFile?.();
@@ -98,25 +103,84 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     const providerSnap = failoverRouter.getStatusSnapshot();
     const geminiReady = Boolean(getGeminiApiKey());
-    const anyProviderReady =
-      geminiReady ||
-      Boolean(credentialVault.resolveProviderKey('openai').key);
     res.json({
       ok: true,
       app: 'Aveylo',
       version: '1.0.0',
       hasApiKey: geminiReady,
-      hasAnyChatProvider: anyProviderReady,
+      hasAnyChatProvider: geminiReady,
       model: AI_MODEL_CONFIG.fastModel,
       reasoningModel: AI_MODEL_CONFIG.textModel,
       liveModel: AI_MODEL_CONFIG.liveModel,
       toolsCount: toolRegistry.getDeclarations().length,
       supportedLanguages: ['hinglish', 'hi', 'en', 'bn'],
-      multiProvider: true,
+      multiProvider: false,
       activeBrainSlot: providerSnap.activeBrainSlot,
-      primaryBrain: providerSnap.config.slots.primary_brain.providerId,
-      voiceEngine: providerSnap.config.slots.gemini_voice.providerId,
+      primaryBrain: 'gemini',
+      voiceEngine: 'gemini',
     });
+  });
+
+  app.get('/api/gemini/models', chatRateLimiter.middleware, async (_req, res) => {
+    const apiKey = getGeminiApiKey();
+    if (!apiKey) {
+      res.json({
+        brainModels: VERIFIED_BRAIN_MODELS,
+        liveModels: VERIFIED_LIVE_MODELS,
+        source: 'fallback',
+        fetchedAt: new Date().toISOString(),
+        warning: 'Please configure your Gemini API key in Settings to refresh live models.',
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',
+        {
+          method: 'GET',
+          headers: {
+            'x-goog-api-key': apiKey,
+          },
+          signal: controller.signal,
+        }
+      );
+      if (!response.ok) {
+        res.json({
+          brainModels: VERIFIED_BRAIN_MODELS,
+          liveModels: VERIFIED_LIVE_MODELS,
+          source: 'fallback',
+          fetchedAt: new Date().toISOString(),
+          warning: `Gemini model discovery returned HTTP ${response.status}; showing verified compatibility models.`,
+        });
+        return;
+      }
+      const payload = (await response.json()) as {
+        models?: Array<{
+          name?: string;
+          displayName?: string;
+          description?: string;
+          supportedGenerationMethods?: string[];
+        }>;
+      };
+      const categorized = categorizeGeminiModels(Array.isArray(payload.models) ? payload.models : []);
+      res.json(categorized);
+    } catch (err: unknown) {
+      res.json({
+        brainModels: VERIFIED_BRAIN_MODELS,
+        liveModels: VERIFIED_LIVE_MODELS,
+        source: 'fallback',
+        fetchedAt: new Date().toISOString(),
+        warning:
+          err instanceof Error
+            ? `Model refresh unavailable (${redactSecrets(err.message)}). Showing verified compatibility models.`
+            : 'Model refresh unavailable. Showing verified compatibility models.',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   app.get('/api/voices', (_req, res) => {

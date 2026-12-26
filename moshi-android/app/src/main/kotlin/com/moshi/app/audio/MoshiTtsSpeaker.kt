@@ -38,14 +38,43 @@ class MoshiTtsSpeaker(context: Context) {
 
     private var audioFocusRequest: AudioFocusRequest? = null
     private var pendingUtterance: PendingUtterance? = null
+    private var onTtsEvent: ((event: String, utteranceId: String, error: String?) -> Unit)? = null
+    @Volatile
+    private var lastError: String = ""
+    @Volatile
+    private var activeVoiceName: String = ""
 
     private data class PendingUtterance(
         val text: String,
         val language: String,
-        val speechRate: Float
+        val speechRate: Float,
+        val preferMale: Boolean
     )
 
-    fun speak(rawText: String, language: String = "hinglish", speechRate: Float = 1.0f): Boolean {
+    fun setEventListener(listener: ((event: String, utteranceId: String, error: String?) -> Unit)?) {
+        onTtsEvent = listener
+    }
+
+    /**
+     * Pre-initializes offline Android TTS during MainActivity.onCreate() so the cold-start
+     * greeting ("Welcome sir, how can I help you?") plays reliably without waiting on binding.
+     */
+    fun warmUp() {
+        ensureInitialized()
+    }
+
+    fun getStatusJson(): org.json.JSONObject = org.json.JSONObject()
+        .put("initialized", initialized)
+        .put("initializing", initializing)
+        .put("voice", activeVoiceName)
+        .put("lastError", lastError)
+
+    fun speak(
+        rawText: String,
+        language: String = "hinglish",
+        speechRate: Float = 1.0f,
+        preferMale: Boolean = false
+    ): Boolean {
         if (shutdownRequested) return false
         val clean = sanitizeForSpeech(rawText)
         if (clean.isEmpty()) return false
@@ -54,12 +83,12 @@ class MoshiTtsSpeaker(context: Context) {
         val engine = tts
         if (engine == null || !initialized) {
             synchronized(this) {
-                pendingUtterance = PendingUtterance(clean, language, clampedRate)
+                pendingUtterance = PendingUtterance(clean, language, clampedRate, preferMale)
             }
             ensureInitialized()
             return true
         }
-        return speakNow(engine, clean, language, clampedRate)
+        return speakNow(engine, clean, language, clampedRate, preferMale)
     }
 
     fun stop() {
@@ -115,11 +144,13 @@ class MoshiTtsSpeaker(context: Context) {
                             item
                         }
                         if (queued != null) {
-                            speakNow(active, queued.text, queued.language, queued.speechRate)
+                            speakNow(active, queued.text, queued.language, queued.speechRate, queued.preferMale)
                         }
                     }
                 } else {
-                    Log.w(TAG, "Android TTS init failed with status=$status")
+                    lastError = "TTS init failed (status=$status)"
+                    onTtsEvent?.invoke("error", "", lastError)
+                    Log.w(TAG, lastError)
                 }
             }
             tts = engine
@@ -133,23 +164,31 @@ class MoshiTtsSpeaker(context: Context) {
         try {
             engine.setAudioAttributes(mediaAttributes)
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
+                override fun onStart(utteranceId: String?) {
+                    onTtsEvent?.invoke("start", utteranceId.orEmpty(), null)
+                }
 
                 override fun onDone(utteranceId: String?) {
                     abandonFocus()
+                    onTtsEvent?.invoke("done", utteranceId.orEmpty(), null)
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     abandonFocus()
+                    lastError = "TTS playback error"
+                    onTtsEvent?.invoke("error", utteranceId.orEmpty(), lastError)
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
                     abandonFocus()
+                    lastError = "TTS error code=$errorCode"
+                    onTtsEvent?.invoke("error", utteranceId.orEmpty(), lastError)
                 }
 
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
                     abandonFocus()
+                    onTtsEvent?.invoke("stop", utteranceId.orEmpty(), null)
                 }
             })
         } catch (e: Exception) {
@@ -161,34 +200,40 @@ class MoshiTtsSpeaker(context: Context) {
         engine: TextToSpeech,
         cleanText: String,
         language: String,
-        speechRate: Float
+        speechRate: Float,
+        preferMale: Boolean
     ): Boolean {
         return try {
-            applyVoiceAndLocale(engine, language)
-            engine.setPitch(1.08f)
-            engine.setSpeechRate(speechRate)
+            applyVoiceAndLocale(engine, language, preferMale)
+            engine.setPitch(if (preferMale) 0.84f else 1.06f)
+            engine.setSpeechRate(if (preferMale) speechRate.coerceIn(0.85f, 1.05f) else speechRate)
             requestFocus()
             val params = Bundle().apply {
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
             }
-            val utteranceId = "moshi-${UUID.randomUUID()}"
+            val utteranceId = "aveylo-${UUID.randomUUID()}"
             val result = engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
             if (result != TextToSpeech.SUCCESS) {
                 abandonFocus()
+                lastError = "TTS speak rejected (code=$result)"
+                onTtsEvent?.invoke("error", utteranceId, lastError)
                 false
             } else {
                 true
             }
         } catch (e: Exception) {
             abandonFocus()
+            lastError = e.message ?: "TTS speak exception"
+            onTtsEvent?.invoke("error", "", lastError)
             Log.w(TAG, "TTS speak warning: ${e.message}")
             false
         }
     }
 
-    private fun applyVoiceAndLocale(engine: TextToSpeech, language: String) {
+    private fun applyVoiceAndLocale(engine: TextToSpeech, language: String, preferMale: Boolean) {
         val targetLocale = when (language.lowercase(Locale.ROOT)) {
             "hi" -> Locale("hi", "IN")
+            "bn" -> Locale("bn", "IN")
             "en" -> Locale("en", "US")
             else -> Locale("en", "IN")
         }
@@ -202,26 +247,33 @@ class MoshiTtsSpeaker(context: Context) {
         } catch (_: Exception) {
         }
 
-        // Prefer a local female voice matching the target language when available.
+        // Prefer offline local voice matching requested gender profile.
         try {
             val voices = engine.voices ?: return
             val targetLang = targetLocale.language
-            val preferred = voices
-                .filter { !it.isNetworkConnectionRequired }
-                .firstOrNull { voice ->
+            val offlineVoices = voices.filter { !it.isNetworkConnectionRequired }
+            val preferred = if (preferMale) {
+                offlineVoices.firstOrNull { voice ->
+                    val name = voice.name.lowercase(Locale.ROOT)
+                    voice.locale.language == "en" &&
+                        (name.contains("male") || name.contains("iom") || name.contains("iob") ||
+                            name.contains("rjs") || name.contains("tpd") || name.contains("sfb") ||
+                            name.contains("-m-") || name.contains("en-us-x-iol") || name.contains("en-gb-x-gbd"))
+                } ?: offlineVoices.firstOrNull { it.locale.language == "en" }
+            } else {
+                offlineVoices.firstOrNull { voice ->
                     val name = voice.name.lowercase(Locale.ROOT)
                     voice.locale.language == targetLang &&
-                        (name.contains("female") ||
-                            name.contains("-f") ||
-                            name.contains("sfg") ||
-                            name.contains("iol") ||
-                            name.contains("ena") ||
-                            name.contains("tpf") ||
-                            name.contains("hif") ||
-                            name.contains("hie"))
+                        (name.contains("female") || name.contains("-f") || name.contains("sfg") ||
+                            name.contains("iol") || name.contains("ena") || name.contains("tpf") ||
+                            name.contains("hif") || name.contains("hie"))
                 }
+            }
             if (preferred != null) {
                 engine.voice = preferred
+                activeVoiceName = preferred.name
+            } else {
+                activeVoiceName = engine.voice?.name ?: "system-default"
             }
         } catch (_: Exception) {
         }

@@ -1,4 +1,11 @@
 import { connectionManager } from '../services/connectionManager';
+import {
+  isAndroidNativeHost,
+  sendNativeMultiBrainChat,
+  subscribeNativeEvent,
+} from '../bridge/moshiNativeBridge';
+import { loadGeminiModelConfig } from '../config/geminiConfig';
+import { GEMINI_KEY_MISSING_MESSAGE } from '../state/assistantStateManager';
 
 export interface MultiBrainStreamOptions {
   message: string;
@@ -27,12 +34,100 @@ export interface MultiBrainStreamResult {
   refusal?: boolean;
 }
 
+export class AiConfigurationRequiredError extends Error {
+  public readonly code = 'CONFIGURATION_REQUIRED';
+  constructor(message = GEMINI_KEY_MISSING_MESSAGE) {
+    super(message);
+    this.name = 'AiConfigurationRequiredError';
+  }
+}
+
+async function runNativeGeminiChat(
+  options: MultiBrainStreamOptions,
+  requestId: string
+): Promise<MultiBrainStreamResult> {
+  const modelCfg = loadGeminiModelConfig();
+  const safeName = options.userName?.trim() || 'Sir';
+  const langLine =
+    options.preferredLanguage === 'hi'
+      ? 'Respond in natural Hindi.'
+      : options.preferredLanguage === 'bn'
+      ? 'Respond in natural Bengali.'
+      : options.preferredLanguage === 'en'
+      ? 'Respond in clear English.'
+      : 'Respond naturally in Hinglish or English matching the user.';
+  const systemPrompt = `You are Aveylo, an intelligent personal AI assistant by Aveylo Tech Co. Address the user as ${safeName}. ${langLine} Keep answers helpful and concise.`;
+
+  return new Promise<MultiBrainStreamResult>((resolve, reject) => {
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unsub();
+      reject(new Error('Gemini request timed out. Please check your connection and try again.'));
+    }, 32000);
+
+    const unsub = subscribeNativeEvent('onNativeChatResult', (payload: any) => {
+      if (settled || payload?.requestId !== requestId) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      unsub();
+      if (payload?.ok && typeof payload.text === 'string' && payload.text.trim()) {
+        options.onDelta?.(payload.text, payload.text);
+        resolve({
+          text: payload.text,
+          providerId: 'gemini',
+          providerName: 'Google Gemini',
+          model: String(payload.model || modelCfg.brainModel),
+          usedSlot: 'primary_brain',
+          latencyMs: Number(payload.latencyMs || 0),
+          failoverOccurred: false,
+        });
+      } else {
+        const code = String(payload?.code || '');
+        if (code === 'KEY_MISSING' || code === 'NO_PROVIDER_CONFIGURED' || code === 'KEY_CORRUPTED') {
+          reject(new AiConfigurationRequiredError(GEMINI_KEY_MISSING_MESSAGE));
+        } else {
+          reject(new Error(String(payload?.message || 'Could not reach Google Gemini.')));
+        }
+      }
+    });
+
+    const ack = sendNativeMultiBrainChat(requestId, {
+      message: options.message,
+      systemPrompt,
+      priority: ['gemini'],
+      models: { gemini: modelCfg.brainModel },
+      history: options.history.map((h) => ({
+        role: h.role,
+        isUser: h.role === 'user',
+        text: h.text,
+      })),
+    });
+
+    if (!ack?.ok) {
+      settled = true;
+      window.clearTimeout(timeoutId);
+      unsub();
+      if (ack?.code === 'KEY_MISSING' || ack?.code === 'NO_PROVIDER_CONFIGURED') {
+        reject(new AiConfigurationRequiredError(GEMINI_KEY_MISSING_MESSAGE));
+      } else {
+        reject(new Error(ack?.message || GEMINI_KEY_MISSING_MESSAGE));
+      }
+    }
+  });
+}
+
 export async function streamMultiBrainResponse(
   options: MultiBrainStreamOptions
 ): Promise<MultiBrainStreamResult> {
+  const reqId = options.requestId || `turn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const url = connectionManager.resolveApiUrl('/api/ai/respond/stream');
   if (!url) {
-    throw new Error('Backend server is not configured on this standalone Android build. Configure a provider key for direct Android chat.');
+    if (isAndroidNativeHost()) {
+      return runNativeGeminiChat(options, reqId);
+    }
+    throw new AiConfigurationRequiredError(GEMINI_KEY_MISSING_MESSAGE);
   }
   const res = await fetch(url, {
     method: 'POST',
@@ -40,7 +135,7 @@ export async function streamMultiBrainResponse(
     signal: options.signal,
     body: JSON.stringify({
       message: options.message,
-      requestId: options.requestId || `turn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      requestId: reqId,
       history: options.history,
       userName: options.userName,
       preferredLanguage: options.preferredLanguage,

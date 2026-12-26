@@ -49,15 +49,25 @@ public final class LiveVoiceService extends Service {
 
     public static volatile boolean running = false;
     public static volatile boolean overlayVisible = false;
+    private static volatile boolean appInForeground = false;
 
     private static volatile LiveVoiceService activeInstance;
     private static volatile AgentOverlayCallback agentCallback;
-    private static volatile String currentStateLabel = "Listening";
-    private static volatile String currentCaption = "Voice session active across apps.";
+    private static volatile String currentStateLabel = "Connecting";
+    private static volatile String currentCaption = "Preparing voice session…";
     private static volatile boolean agentActive = false;
     private static volatile boolean agentConfirmVisible = false;
     private static volatile String agentConfirmTitle = "";
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Typeface UI_FONT = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private static final Typeface UI_FONT_REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
+
+    public static void setAppInForeground(boolean foreground) {
+        appInForeground = foreground;
+        final LiveVoiceService svc = activeInstance;
+        if (svc == null) return;
+        MAIN_HANDLER.post(svc::syncOverlayVisibility);
+    }
 
     private WindowManager windows;
     private LinearLayout rootIsland;
@@ -231,12 +241,12 @@ public final class LiveVoiceService extends Service {
         activeInstance = this;
         if (isAgentMode) {
             agentActive = true;
-            if (currentStateLabel.equals("Listening")) {
+            if (currentStateLabel.equals("Listening") || currentStateLabel.equals("Connecting")) {
                 currentStateLabel = "CHECKING SCREEN";
             }
         } else {
-            currentStateLabel = "Listening";
-            currentCaption = "Tap notch for quick actions or open Aveylo.";
+            currentStateLabel = "Connecting";
+            currentCaption = "Connecting to Gemini Live voice…";
         }
 
         if (Settings.canDrawOverlays(this) && rootIsland == null) {
@@ -244,6 +254,7 @@ public final class LiveVoiceService extends Service {
         } else if (rootIsland != null) {
             refreshOverlayUi();
         }
+        syncOverlayVisibility();
 
         return START_NOT_STICKY;
     }
@@ -273,7 +284,7 @@ public final class LiveVoiceService extends Service {
             pillLabelView.setText("AVEYLO · " + currentStateLabel);
             pillLabelView.setTextColor(0xFFE6F4F5);
             pillLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            pillLabelView.setTypeface(Typeface.DEFAULT_BOLD);
+            pillLabelView.setTypeface(UI_FONT);
             pillLabelView.setSingleLine(true);
             pillLabelView.setEllipsize(TextUtils.TruncateAt.END);
             pillLabelView.setPadding(0, 0, dp(10), 0);
@@ -308,6 +319,7 @@ public final class LiveVoiceService extends Service {
             captionView.setText(currentCaption);
             captionView.setTextColor(0xFFCBD5E1);
             captionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            captionView.setTypeface(UI_FONT_REGULAR);
             captionView.setMaxLines(2);
             captionView.setEllipsize(TextUtils.TruncateAt.END);
             captionView.setPadding(dp(2), 0, dp(2), dp(8));
@@ -323,7 +335,7 @@ public final class LiveVoiceService extends Service {
             agentConfirmText = new TextView(this);
             agentConfirmText.setTextColor(0xFFFDE68A);
             agentConfirmText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            agentConfirmText.setTypeface(Typeface.DEFAULT_BOLD);
+            agentConfirmText.setTypeface(UI_FONT);
             agentConfirmText.setPadding(0, 0, 0, dp(6));
             agentConfirmRow.addView(agentConfirmText);
 
@@ -487,7 +499,16 @@ public final class LiveVoiceService extends Service {
         }
     }
 
+    private void syncOverlayVisibility() {
+        if (rootIsland == null) return;
+        // Never overlap MainActivity UI when Aveylo is open in the foreground.
+        boolean shouldShow = !appInForeground || agentConfirmVisible;
+        rootIsland.setVisibility(shouldShow ? View.VISIBLE : View.GONE);
+        overlayVisible = shouldShow;
+    }
+
     private void refreshOverlayUi() {
+        syncOverlayVisibility();
         if (pillLabelView != null) {
             pillLabelView.setText("AVEYLO · " + currentStateLabel);
         }
@@ -526,7 +547,7 @@ public final class LiveVoiceService extends Service {
         btn.setText(label);
         btn.setTextColor(textColor);
         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setTypeface(UI_FONT);
         btn.setSingleLine(true);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(11), dp(6), dp(11), dp(6));

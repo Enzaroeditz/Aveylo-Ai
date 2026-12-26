@@ -12,6 +12,16 @@ import {
 } from 'lucide-react';
 import type { AutonomousAgentState } from '../bridge/moshiNativeBridge';
 import {
+  getAssistantStatePresentation,
+  GEMINI_KEY_MISSING_MESSAGE,
+  type AssistantState,
+} from '../state/assistantStateManager';
+import {
+  getAssistantStatePresentation,
+  GEMINI_KEY_MISSING_MESSAGE,
+  type AssistantState,
+} from '../state/assistantStateManager';
+import {
   ACCENT_TONE_STYLES,
   hexToRgbTuple,
   REACTOR_STATE_META,
@@ -37,6 +47,8 @@ interface MoshiHomeProps {
   isMuted: boolean;
   isOnline: boolean;
   hasApiKey: boolean | null;
+  liveSetupComplete?: boolean;
+  assistantState?: AssistantState;
   micPermission: 'granted' | 'denied' | 'prompt' | 'unknown';
   isSleeping: boolean;
   reducedMotion: boolean;
@@ -89,6 +101,7 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
   isMuted,
   isOnline,
   hasApiKey,
+  assistantState,
   isSleeping,
   reducedMotion,
   accentTone,
@@ -123,14 +136,36 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
-  const hasError = statusText.toLowerCase().startsWith('error:');
+  const presentation = assistantState ? getAssistantStatePresentation(assistantState) : null;
+  const isConfigRequired =
+    assistantState === 'CONFIGURATION_REQUIRED' ||
+    hasApiKey === false ||
+    statusText.toLowerCase().includes('configure your gemini api key') ||
+    statusText.toLowerCase().includes('backend server is not configured');
+  const hasError =
+    assistantState === 'ERROR' ||
+    (!presentation && statusText.toLowerCase().startsWith('error:'));
   const reactorState: ReactorVisualState = agentState?.running
     ? 'EXECUTING'
-    : hasError
-      ? 'ERROR'
-      : characterState;
+    : presentation
+      ? presentation.orbState === 'alert'
+        ? 'ERROR'
+        : presentation.orbState === 'listening'
+          ? 'LISTENING'
+          : presentation.orbState === 'speaking'
+            ? 'SPEAKING'
+            : presentation.orbState === 'thinking'
+              ? 'THINKING'
+              : 'IDLE'
+      : isConfigRequired
+        ? 'IDLE'
+        : hasError
+          ? 'ERROR'
+          : characterState;
 
   const meta = REACTOR_STATE_META[reactorState];
+  const stateLabel = presentation ? presentation.label : isConfigRequired ? 'SETUP REQUIRED' : meta.label;
+  const displayStatusText = isConfigRequired ? GEMINI_KEY_MISSING_MESSAGE : statusText;
   const themeStyle = ACCENT_TONE_STYLES[accentTone] ?? ACCENT_TONE_STYLES.crimson;
   const waveRgb = hexToRgbTuple(
     reactorState === 'LISTENING' || reactorState === 'SPEAKING'
@@ -284,16 +319,16 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
               height={24}
               accentRgb={waveRgb}
             />
-            <p className="text-xs text-[var(--moshi-text-soft)] text-center tracking-wide">
-              {statusText}
+            <p className="text-xs text-[var(--moshi-text-soft)] text-center tracking-wide leading-relaxed break-words">
+              {displayStatusText}
             </p>
-            {hasApiKey === false && onOpenConfigure && (
+            {isConfigRequired && onOpenConfigure && (
               <button
                 type="button"
                 onClick={onOpenConfigure}
-                className="mt-0.5 min-h-[30px] px-3.5 rounded-full border border-[rgba(var(--moshi-accent-rgb),0.45)] bg-[rgba(var(--moshi-accent-rgb),0.12)] hover:bg-[rgba(var(--moshi-accent-rgb),0.22)] text-[10px] tracking-[0.16em] uppercase text-[var(--moshi-text)] transition-colors cursor-pointer"
+                className="mt-1 min-h-[36px] px-4 rounded-full border border-[rgba(var(--moshi-accent-rgb),0.55)] bg-[rgba(var(--moshi-accent-rgb),0.16)] hover:bg-[rgba(var(--moshi-accent-rgb),0.26)] text-[11px] tracking-[0.14em] uppercase text-[var(--moshi-text)] transition-colors cursor-pointer"
               >
-                Open AI Engine Setup
+                Open Settings
               </button>
             )}
             <p className="text-[10px] tracking-[0.18em] text-[var(--moshi-muted)]">
@@ -311,15 +346,17 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
             <button
               type="button"
               onClick={onOpenChat}
-              className="w-full px-4 py-2.5 moshi-glass-chrome rounded-2xl hover:border-[rgba(var(--moshi-accent-rgb),0.5)] text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+              className="w-full px-4 py-2.5 moshi-glass-chrome rounded-2xl hover:border-[rgba(var(--moshi-accent-rgb),0.5)] text-left flex items-start justify-between gap-3 transition-colors cursor-pointer"
             >
-              <span className="text-xs text-[var(--moshi-text)] truncate">
+              <span className="text-xs text-[var(--moshi-text)] leading-snug line-clamp-2 break-words">
                 <span className="text-[10px] tracking-[0.16em] text-[var(--moshi-accent)] mr-2 uppercase">
                   {latestMsg.isUser ? 'YOU' : 'AVEYLO'}
                 </span>
-                {latestMsg.text}
+                {latestMsg.text.includes('Backend server is not configured')
+                  ? GEMINI_KEY_MISSING_MESSAGE
+                  : latestMsg.text}
               </span>
-              <ArrowRight className="w-3.5 h-3.5 text-[var(--moshi-muted)] shrink-0" />
+              <ArrowRight className="w-3.5 h-3.5 text-[var(--moshi-muted)] shrink-0 mt-0.5" />
             </button>
           )}
 
@@ -447,7 +484,7 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
           </div>
 
           <p className="text-[10px] tracking-[0.2em] text-[var(--moshi-muted)] text-center uppercase">
-            {meta.label} · {isActive ? 'TAP TO STOP · HOLD TO INTERRUPT' : 'TAP TO SPEAK'}
+            {stateLabel} · {isActive ? 'TAP TO STOP · HOLD TO INTERRUPT' : isConfigRequired ? 'CONFIGURE GEMINI KEY' : 'TAP TO SPEAK'}
           </p>
         </div>
       )}

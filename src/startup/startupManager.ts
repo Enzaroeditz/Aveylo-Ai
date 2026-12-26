@@ -12,9 +12,9 @@ import type {
   StartupSettings,
 } from '../utils/hologramSettings';
 
-export const STARTUP_GREETING_TEXT = 'Welcome, Sir. How can I help you?';
-export const STARTUP_GREETING_PART_1 = 'Welcome, Sir.';
-export const STARTUP_GREETING_PART_2 = 'How can I help you?';
+export const STARTUP_GREETING_TEXT = 'Welcome sir, how can I help you?';
+export const STARTUP_GREETING_PART_1 = 'Welcome sir,';
+export const STARTUP_GREETING_PART_2 = 'how can I help you?';
 export const STARTUP_GREETING_PAUSE_MS = 320;
 
 export const CINEMATIC_TOTAL_MS = 7000;

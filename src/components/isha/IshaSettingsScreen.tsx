@@ -92,8 +92,10 @@ export const IshaSettingsScreen: React.FC<IshaSettingsScreenProps> = ({
               onChange={(e) => onUpdateSettings({ aiModel: e.target.value as IshaAiModel })}
               className="w-full min-h-[44px] px-3 rounded-xl bg-[#0D0C17] border border-white/[0.1] text-sm text-white"
             >
-              <option value="gemini-helium">Gemini Helium (Fast)</option>
-              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Reasoning)</option>
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Recommended)</option>
+              <option value="gemini-2.5-pro">Gemini 2.5 Pro (Reasoning)</option>
+              <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Fast)</option>
+              <option value="gemini-2.0-flash">Gemini 2.0 Flash (Fallback)</option>
             </select>
           </div>
           <div className="space-y-1">
