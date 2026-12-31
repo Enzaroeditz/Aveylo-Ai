@@ -161,7 +161,7 @@ class MoshiScreenAgent(
         emitUpdate()
 
         val apiKey = keyRead.apiKey
-        val model = activeModelProvider().ifBlank { "gemini-4-hydrogen" }
+        val model = activeModelProvider().ifBlank { "gemini-2.5-flash" }
 
         executor.execute {
             runLoop(apiKey, model, goal)

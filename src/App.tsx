@@ -30,7 +30,6 @@ import { DEFAULT_TYPOGRAPHY_SETTINGS } from './utils/typographySettings';
 import {
   confirmNativeAutonomousStep,
   getGeminiConfigNative,
-  getGeminiConfigNative,
   getNativeAutonomousTaskState,
   getNativeBridgeState,
   getNativeProviderStatuses,
@@ -1895,23 +1894,6 @@ export function App() {
     errorCode: assistantErrorCode,
     errorMessage: assistantErrorText,
   });
-  const liveSetupComplete = nativeSetupComplete || Boolean(liveClientRef.current?.isSetupComplete);
-  const authoritativeAssistantState = resolveAssistantState({
-    startupActive: startupOverlay !== null,
-    isOnline,
-    hasGeminiKey: hasApiKey !== false,
-    micPermissionDenied: micPermission === 'denied',
-    isConnecting: nativeConnecting,
-    isReconnecting: nativeReconnecting,
-    setupComplete: liveSetupComplete,
-    micCaptureActive: nativeMicActive || (isLiveActive && !isMuted && liveSetupComplete),
-    isProcessing: isSendingText || orbState === 'THINKING',
-    isSpeaking: orbState === 'SPEAKING',
-    isInterrupted: orbState === 'INTERRUPTED',
-    isLiveSessionActive: isLiveActive,
-    errorCode: assistantErrorCode,
-    errorMessage: assistantErrorText,
-  });
 
   // MODE 03 — ULTRON BEAST MODE (OpenUltron HUD + Default Sentinel Humanoid Hero)
   if (interfaceMode === 'beast') {
@@ -1961,8 +1943,6 @@ export function App() {
             preferredVoiceName={settings.voice}
             isOnline={isOnline}
             hasApiKey={hasApiKey}
-            liveSetupComplete={liveSetupComplete}
-            assistantState={authoritativeAssistantState}
             onComplete={() => setStartupOverlay(null)}
           />
         )}

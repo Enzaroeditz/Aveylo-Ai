@@ -203,13 +203,6 @@ async function startServer() {
   });
 
   app.post('/api/chat', chatRateLimiter.middleware, async (req, res) => {
-    if (!getGeminiApiKey()) {
-      res.status(503).json({
-        error: 'Gemini API key is not configured in environment secrets.',
-        code: 'MISSING_API_KEY',
-      });
-      return;
-    }
 
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       res.status(400).json({
@@ -253,6 +246,14 @@ async function startServer() {
       res.status(400).json({
         error: `Message exceeds maximum length of ${AI_MODEL_CONFIG.maxMessageChars} characters.`,
         code: 'MESSAGE_TOO_LONG',
+      });
+      return;
+    }
+
+    if (!getGeminiApiKey()) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured in environment secrets.',
+        code: 'MISSING_API_KEY',
       });
       return;
     }
@@ -378,7 +379,9 @@ async function startServer() {
     const useWebSearch = Boolean(body.useWebSearch);
     const incognito = Boolean(body.incognito);
     const modelChoice =
-      body.modelId === 'gemini-4-hydrogen' ? 'gemini-4-hydrogen' : AI_MODEL_CONFIG.fastModel;
+      body.modelId === AI_MODEL_CONFIG.textModel || body.modelId === 'gemini-2.5-flash'
+        ? AI_MODEL_CONFIG.textModel
+        : AI_MODEL_CONFIG.fastModel;
     const thinkingLevel =
       body.thinkingLevel === 'minimal' ||
       body.thinkingLevel === 'low' ||
@@ -472,7 +475,7 @@ async function startServer() {
         input: inputBlocks,
         system_instruction: systemInstruction,
         generation_config: {
-          thinking_level: modelChoice === 'gemini-4-hydrogen' && thinkingLevel === 'minimal' ? 'low' : thinkingLevel,
+          thinking_level: modelChoice === AI_MODEL_CONFIG.textModel && thinkingLevel === 'minimal' ? 'low' : thinkingLevel,
         },
         ...(useWebSearch ? { tools: [{ type: 'google_search' }] } : {}),
         stream: true,
@@ -1364,6 +1367,98 @@ async function startServer() {
         code,
         fallbackSuggested: failoverRouter.getConfig().failover.voiceFallbackToSystemTts,
       });
+    }
+  });
+
+  // Mint short-lived OpenAI Realtime client secret server-side (keeps OPENAI_API_KEY off devices)
+  app.post('/api/realtime/client-secret', chatRateLimiter.middleware, async (req, res) => {
+    const openAiKey = process.env.OPENAI_API_KEY?.trim();
+    if (!openAiKey) {
+      res.status(503).json({
+        error: 'OPENAI_API_KEY is not configured in server secrets.',
+        code: 'OPENAI_KEY_MISSING',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const allowedModels = new Set(['gpt-realtime', 'gpt-4o-realtime-preview']);
+    const requestedModel = typeof body.model === 'string' ? body.model.trim() : 'gpt-realtime';
+    const model = allowedModels.has(requestedModel) ? requestedModel : 'gpt-realtime';
+
+    const allowedVoices = new Set(['marin', 'alloy', 'ash', 'ballad', 'cedar', 'coral', 'echo', 'sage', 'shimmer', 'verse']);
+    const requestedVoice = typeof body.voice === 'string' ? body.voice.trim().toLowerCase() : 'marin';
+    const voice = allowedVoices.has(requestedVoice) ? requestedVoice : 'marin';
+
+    const instructions =
+      typeof body.instructions === 'string' && body.instructions.trim().length > 0
+        ? body.instructions.trim().slice(0, 4000)
+        : 'You are ChatGPT, the voice assistant inside MOSHI.';
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetch('https://api.openai.com/v1/realtime/client_secrets', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openAiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          session: {
+            type: 'realtime',
+            model,
+            instructions,
+            output_modalities: ['audio'],
+            audio: {
+              output: {
+                voice,
+              },
+            },
+          },
+        }),
+        signal: controller.signal,
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        value?: string;
+        expires_at?: number;
+        client_secret?: { value?: string; expires_at?: number };
+        error?: { message?: string };
+      };
+
+      if (!response.ok) {
+        res.status(response.status >= 400 && response.status < 600 ? response.status : 502).json({
+          error: redactSecrets(payload.error?.message || `OpenAI Realtime secret request failed (HTTP ${response.status}).`),
+          code: 'REALTIME_SECRET_FAILED',
+        });
+        return;
+      }
+
+      const secretValue = payload.value || payload.client_secret?.value;
+      const expiresAt = payload.expires_at ?? payload.client_secret?.expires_at ?? null;
+      if (!secretValue) {
+        res.status(502).json({
+          error: 'OpenAI did not return a temporary client secret.',
+          code: 'REALTIME_SECRET_EMPTY',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        clientSecret: secretValue,
+        expiresAt,
+        model,
+        voice,
+      });
+    } catch (err: unknown) {
+      res.status(502).json({
+        error: redactSecrets(err instanceof Error ? err.message : 'Failed to reach OpenAI Realtime API.'),
+        code: 'REALTIME_SECRET_NETWORK_ERROR',
+      });
+    } finally {
+      clearTimeout(timer);
     }
   });
 

@@ -23,6 +23,7 @@ import com.moshi.app.commands.HinglishCommandParser
 import com.moshi.app.legacy.VoiceLifecycleCoordinator
 import com.moshi.app.memory.MoshiMemoryDatabase
 import com.moshi.app.security.KeystoreCredentialStore
+import com.moshi.app.voice.ChatGPTVoiceEngine
 import com.moshi.app.voice.LiveVoiceService
 import com.moshi.app.voice.MoshiVoiceSessionOrchestrator
 import org.json.JSONArray
@@ -63,12 +64,11 @@ class MoshiNativeBridge(
             JSONObject().put("type", type).put("text", payload)
         )
     }
-    private val speechFallback = com.moshi.app.voice.NativeSpeechFallback(activity) { type, payload ->
-        emitEvent(
-            "onSpeechFallbackEvent",
-            JSONObject().put("type", type).put("text", payload)
-        )
-    }
+    private val chatGPTVoiceEngine = ChatGPTVoiceEngine(
+        onEvent = { event -> emitEvent("onChatGPTVoiceEvent", event) },
+        onState = { state -> emitEvent("onChatGPTVoiceState", JSONObject().put("state", state)) },
+        onError = { message -> emitEvent("onChatGPTVoiceError", JSONObject().put("message", message)) }
+    )
 
     @JavascriptInterface
     fun getState(): String {
@@ -83,11 +83,8 @@ class MoshiNativeBridge(
             .put("liveServiceRunning", LiveVoiceService.running)
             .put("nativeVoiceActive", voiceOrchestrator.isSessionActive)
             .put("nativeVoiceSetupComplete", voiceOrchestrator.isSetupComplete)
+            .put("chatGPTVoiceConnected", chatGPTVoiceEngine.isConnected())
             .put("overlayVisible", LiveVoiceService.overlayVisible)
-            .put("brainModel", credentialStore.getBrainModel())
-            .put("liveModel", credentialStore.getLiveModel())
-            .put("apiKeyConfigured", credMeta.isConfigured)
-            .put("maskedApiKey", credentialStore.getAllProviderMetadataJson().optJSONObject("gemini")?.optString("maskedKey").orEmpty())
             .put("brainModel", credentialStore.getBrainModel())
             .put("liveModel", credentialStore.getLiveModel())
             .put("apiKeyConfigured", credMeta.isConfigured)
@@ -736,93 +733,45 @@ class MoshiNativeBridge(
     }
 
     @JavascriptInterface
-    fun getGeminiConfig(): String {
-        return JSONObject()
-            .put("ok", true)
-            .put("brainModel", credentialStore.getBrainModel())
-            .put("liveModel", credentialStore.getLiveModel())
-            .put("configured", credentialStore.metadata(credentialStore.getBrainModel()).isConfigured)
-            .toString()
-    }
-
-    @JavascriptInterface
-    fun saveGeminiConfig(brainModel: String?, liveModel: String?): String {
-        val ok = credentialStore.saveModelPreferences(
-            brainModel.orEmpty(),
-            liveModel.orEmpty()
-        )
-        return JSONObject()
-            .put("ok", ok)
-            .put("brainModel", credentialStore.getBrainModel())
-            .put("liveModel", credentialStore.getLiveModel())
-            .toString()
-    }
-
-    @JavascriptInterface
-    fun listGeminiModels(): String {
-        val key = (credentialStore.readApiKey() as? KeystoreCredentialStore.ReadResult.Present)?.apiKey
-        return geminiAccess.listModels(key, null).toString()
-    }
-
-    @JavascriptInterface
-    fun getVoiceDiagnostics(): String {
-        val diag = voiceOrchestrator.getDiagnosticsJson()
-        val tts = ttsSpeaker.getStatusJson()
-        return diag
-            .put("micPermission", if (hasPermission(Manifest.permission.RECORD_AUDIO)) "granted" else "denied")
-            .put("ttsStatus", if (tts.optBoolean("initialized", false)) "ready" else if (tts.optString("lastError").isNotEmpty()) "error" else "initializing")
-            .put("ttsVoice", tts.optString("voice"))
-            .toString()
-    }
-
-    @JavascriptInterface
-    fun testSpeaker(): String = voiceOrchestrator.runSpeakerSelfTest().toString()
-
-    @JavascriptInterface
-    fun testMicrophone(durationMs: Int): String =
-        voiceOrchestrator.runMicSelfTest(durationMs.toLong().coerceIn(300L, 2500L)).toString()
-
-    @JavascriptInterface
-    fun testWelcomeVoice(text: String?): String {
-        val greeting = text?.trim().orEmpty().ifEmpty { "Welcome sir, how can I help you?" }
-        val ok = ttsSpeaker.speak(greeting, "en", 0.94f, preferMale = true)
-        return JSONObject()
-            .put("ok", ok)
-            .put("message", if (ok) "Queued offline welcome greeting." else "Offline TTS engine unavailable.")
-            .toString()
-    }
-
-    @JavascriptInterface
-    fun restartVoiceEngine(): String {
-        val ok = voiceOrchestrator.restart()
-        return JSONObject()
-            .put("ok", ok)
-            .put("message", if (ok) "Voice engine restarted." else "Could not restart voice engine.")
-            .toString()
-    }
-
-    @JavascriptInterface
-    fun reconnectGeminiLive(): String {
-        val ok = voiceOrchestrator.reconnectLive()
-        return JSONObject()
-            .put("ok", ok)
-            .put("message", if (ok) "Gemini Live reconnect requested." else "Could not reconnect Gemini Live.")
-            .toString()
-    }
-
-    @JavascriptInterface
-    fun startSpeechFallback(languageTag: String?): String {
-        // Strictly mutually exclusive with AudioRecord capture.
+    fun startChatGPTVoice(clientSecret: String?, model: String?, instructions: String?, voice: String?): String {
+        val secret = clientSecret?.trim().orEmpty()
+        if (secret.isBlank()) {
+            return errorJson("MISSING_CLIENT_SECRET", "Temporary Realtime client secret is required.")
+        }
+        val selectedModel = model?.trim().orEmpty().ifEmpty { ChatGPTVoiceEngine.DEFAULT_MODEL }
+        val selectedInstructions = instructions?.trim().orEmpty().ifEmpty { ChatGPTVoiceEngine.DEFAULT_INSTRUCTIONS }
+        val selectedVoice = voice?.trim().orEmpty().ifEmpty { ChatGPTVoiceEngine.DEFAULT_VOICE }
+        // Keep Gemini Live and ChatGPT Realtime voice mutually exclusive to avoid dual-mic/speaker conflict.
         if (voiceOrchestrator.isSessionActive) {
             voiceOrchestrator.stop()
         }
-        val ok = speechFallback.start(languageTag?.trim().orEmpty().ifEmpty { "en-IN" })
-        return JSONObject().put("ok", ok).toString()
+        chatGPTVoiceEngine.connect(secret, selectedModel, selectedInstructions, selectedVoice)
+        return JSONObject().put("ok", true).put("model", selectedModel).put("voice", selectedVoice).toString()
     }
 
     @JavascriptInterface
-    fun stopSpeechFallback(): String {
-        speechFallback.stop()
+    fun sendChatGPTVoiceEvent(eventJson: String?): String {
+        val raw = eventJson?.trim().orEmpty()
+        if (raw.isEmpty() || raw.toByteArray(Charsets.UTF_8).size > MAX_SYNC_BYTES) {
+            return errorJson("INVALID_EVENT", "Realtime event JSON is empty or exceeds size limit.")
+        }
+        return try {
+            val sent = chatGPTVoiceEngine.sendEvent(JSONObject(raw))
+            JSONObject().put("ok", sent).toString()
+        } catch (e: Exception) {
+            errorJson("INVALID_EVENT_JSON", e.message ?: "Malformed JSON event.")
+        }
+    }
+
+    @JavascriptInterface
+    fun cancelChatGPTVoice(): String {
+        chatGPTVoiceEngine.cancelResponse()
+        return JSONObject().put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun stopChatGPTVoice(): String {
+        chatGPTVoiceEngine.disconnect()
         return JSONObject().put("ok", true).toString()
     }
 
@@ -1072,6 +1021,7 @@ class MoshiNativeBridge(
     }
 
     fun shutdown() {
+        chatGPTVoiceEngine.release()
         speechFallback.stop()
         screenAgent.shutdown()
         ioExecutor.shutdownNow()

@@ -17,11 +17,6 @@ import {
   type AssistantState,
 } from '../state/assistantStateManager';
 import {
-  getAssistantStatePresentation,
-  GEMINI_KEY_MISSING_MESSAGE,
-  type AssistantState,
-} from '../state/assistantStateManager';
-import {
   ACCENT_TONE_STYLES,
   hexToRgbTuple,
   REACTOR_STATE_META,

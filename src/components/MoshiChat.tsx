@@ -18,12 +18,6 @@ import {
   GEMINI_KEY_MISSING_MESSAGE,
   type AssistantState,
 } from '../state/assistantStateManager';
-import { Wifi, WifiOff, AlertCircle, Settings } from 'lucide-react';
-import {
-  getAssistantStatePresentation,
-  GEMINI_KEY_MISSING_MESSAGE,
-  type AssistantState,
-} from '../state/assistantStateManager';
 import { ChatFeed } from './ChatFeed';
 import { WaveformCanvas } from './WaveformCanvas';
 
